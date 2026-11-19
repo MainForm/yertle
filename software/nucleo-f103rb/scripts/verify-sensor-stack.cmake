@@ -67,7 +67,7 @@ endif()
 math(EXPR stack_bytes "${host_multiplier} * ${CMAKE_MATCH_1} * 4")
 set(host_stack_bytes ${stack_bytes})
 set(common host_protocol_task service_motor_register_write motor_device_write_register write_register_transaction)
-check_path(permission ${common} register_access_allowed)
+check_path(permission ${common} register_write_allowed register_access_allowed)
 check_path(lock_read ${common} restore_register_lock_locked read_register_timed
     motor_uart_read_frame read_byte)
 check_path(lock_write ${common} restore_register_lock_locked write_register_timed
@@ -96,6 +96,10 @@ check_path(calibration_invalidate ${calibration_write} calibration_cache_invalid
     calibration_store_save calibration_scan checksum)
 check_path(calibration_verify ${calibration_write} calibration_cache_observe
     calibration_store_save calibration_scan checksum)
+
+check_path(register_mode_off_verify host_protocol_task process_host_rx handle_frame motor_control_set_register_write
+    motor_device_verify_torque_off motor_device_verify_torque_off_detailed motor_device_read_register
+    read_register_locked read_register_timed motor_uart_read_frame read_byte)
 
 check_path(host_pid_telemetry host_protocol_task report_host_state service_pid_detail send_frame send_frame_sequence
     host_uart_write_bytes wait_tx_flag)

@@ -14,7 +14,7 @@ typedef struct {
 } motor_position_target_t;
 
 typedef struct {
-    uint8_t backend,phase,reason,result,mode_write_id;
+    uint8_t backend,phase,reason,result,register_write_id;
     uint16_t mask,verified,unknown,torque,feedback_age;
     uint16_t position_modes,pwm_modes;
     uint32_t generation,command_count,raw_accepted_ms,status_ms;
@@ -22,7 +22,7 @@ typedef struct {
     int16_t sent[12];
     int16_t raw[12];uint16_t raw_request;uint8_t raw_result;
     bool direct,raw_pending,raw_result_pending,raw_preview,pid_restart;
-    bool arm_allowed,dirty,ever_command;
+    bool arm_allowed,dirty,ever_command,register_check_pending;
 } control_context;
 static control_context p;
 /* These numerical states belong exclusively to the actuator task. */
@@ -140,7 +140,7 @@ void motor_control_init(void){
 void motor_control_on_armed(void)
 {
     taskENTER_CRITICAL();
-    if (p.phase == MOTOR_CONTROL_READY && p.mode_write_id == 0U) {
+    if (p.phase == MOTOR_CONTROL_READY && p.register_write_id == 0U) {
         p.ever_command = false;
         p.pid_restart = p.backend == YPWM_PID;
     }
@@ -150,7 +150,7 @@ void motor_control_on_armed(void)
 bool motor_control_position_ready(void)
 {
     taskENTER_CRITICAL();
-    const bool ready = p.backend == YPWM_POSITION && p.phase == MOTOR_CONTROL_READY && p.mode_write_id == 0U;
+    const bool ready = p.backend == YPWM_POSITION && p.phase == MOTOR_CONTROL_READY && p.register_write_id == 0U;
     taskEXIT_CRITICAL();
     return ready;
 }
@@ -158,7 +158,7 @@ bool motor_control_position_ready(void)
 /* Caller holds the critical section. */
 static bool accepts_targets(void)
 {
-    return p.mode_write_id == 0U && p.arm_allowed &&
+    return p.register_write_id == 0U && p.arm_allowed &&
            (p.phase == MOTOR_CONTROL_READY || p.phase == MOTOR_CONTROL_ACTIVE);
 }
 
@@ -178,7 +178,7 @@ static bool calibration_ready(uint16_t mask){
 bool motor_control_can_arm(void)
 {
     const control_context s = snapshot();
-    return s.phase == MOTOR_CONTROL_READY && s.mode_write_id == 0U && s.arm_allowed && !s.unknown &&
+    return s.phase == MOTOR_CONTROL_READY && s.register_write_id == 0U && s.arm_allowed && !s.unknown &&
         (s.backend == YPWM_POSITION || calibration_ready(s.mask));
 }
 /* Called with the critical section held after confirming torque OFF. */
@@ -224,47 +224,115 @@ void motor_control_stop(uint8_t reason)
 void motor_control_connection_reset(void)
 {
     const control_context s = snapshot();
+    if (s.phase == MOTOR_CONTROL_REGISTER_WRITE) {
+        (void)motor_control_set_register_write(false);
+        return;
+    }
     if (s.phase == MOTOR_CONTROL_ACTIVE ||
         (s.phase == MOTOR_CONTROL_READY && (host_protocol_is_armed() || s.unknown))) {
         motor_control_stop(YPWM_REASON_LINK);
     }
 }
 
-bool motor_control_begin_mode_write(uint8_t id)
+bool motor_control_register_write_active(void)
+{
+    return phase_current(MOTOR_CONTROL_REGISTER_WRITE);
+}
+
+uint8_t motor_control_set_register_write(bool enter)
+{
+    taskENTER_CRITICAL();
+    if (host_protocol_get_state() != HOST_FSM_DISARMED || host_protocol_is_stop_requested()) {
+        taskEXIT_CRITICAL();
+        return YPWM_INVALID_STATE;
+    }
+    if (p.register_check_pending || p.register_write_id || p.raw_pending || p.raw_result_pending) {
+        taskEXIT_CRITICAL();
+        return YPWM_BUSY;
+    }
+    const bool writing = p.phase == MOTOR_CONTROL_REGISTER_WRITE;
+    const bool idle = p.phase == MOTOR_CONTROL_READY || p.phase == MOTOR_CONTROL_BLOCKED;
+    if (!writing && !idle) {
+        taskEXIT_CRITICAL();
+        return YPWM_INVALID_STATE;
+    }
+    if (enter == writing) {
+        const uint8_t result = p.unknown ? YPWM_TORQUE_OFF_UNVERIFIED : YPWM_OK;
+        taskEXIT_CRITICAL();
+        return result;
+    }
+    if (enter) {
+        p.phase = MOTOR_CONTROL_REGISTER_WRITE;
+        p.arm_allowed = false;
+        p.ever_command = false;
+        p.direct = p.raw_preview = false;
+        ++p.generation;
+        p.dirty = true;
+    }
+    p.register_check_pending = true;
+    taskEXIT_CRITICAL();
+
+    uint16_t unknown = YPWM_ALL_MASK;
+    const bool off = motor_device_verify_torque_off(&unknown);
+    taskENTER_CRITICAL();
+    p.register_check_pending = false;
+    uint8_t result = YPWM_INVALID_STATE;
+    if (p.phase == MOTOR_CONTROL_REGISTER_WRITE) {
+        p.unknown = unknown;
+        if (!off) {
+            publish_uniform_mode();
+            result = YPWM_TORQUE_OFF_UNVERIFIED;
+        } else {
+            p.torque = 0U;
+            if (!host_protocol_is_stop_requested()) {
+                if (!enter) {
+                    ++p.generation;
+                    publish_uniform_mode();
+                }
+                result = YPWM_OK;
+            }
+        }
+    }
+    taskEXIT_CRITICAL();
+    return result;
+}
+
+bool motor_control_begin_register_write(uint8_t id)
 {
     if (id < 1U || id > YPWM_MOTOR_COUNT) return false;
     taskENTER_CRITICAL();
     const bool allowed = host_protocol_get_state() == HOST_FSM_DISARMED &&
         !host_protocol_is_stop_requested() && !p.unknown && !p.torque &&
-        !p.raw_pending && !p.raw_result_pending && !p.mode_write_id &&
-        (p.phase == MOTOR_CONTROL_READY || p.phase == MOTOR_CONTROL_BLOCKED);
+        !p.raw_pending && !p.raw_result_pending && !p.register_write_id && !p.register_check_pending &&
+        p.phase == MOTOR_CONTROL_REGISTER_WRITE;
     if (allowed) {
-        p.mode_write_id = id;
+        p.register_write_id = id;
         p.arm_allowed = false;
     }
     taskEXIT_CRITICAL();
     return allowed;
 }
 
-void motor_control_finish_mode_write(const motor_register_write_report_t *report)
+void motor_control_finish_register_write(uint8_t address, const motor_register_write_report_t *report)
 {
     taskENTER_CRITICAL();
-    if (p.mode_write_id) {
-        const uint16_t bit = (uint16_t)(1U << (p.mode_write_id - 1U));
-        p.position_modes &= (uint16_t)~bit;
-        p.pwm_modes &= (uint16_t)~bit;
-        if (report->status == MOTOR_WRITE_OK) {
-            if (report->verified_value == 0U) p.position_modes |= bit;
-            if (report->verified_value == 2U) p.pwm_modes |= bit;
+    if (p.register_write_id) {
+        const uint16_t bit = (uint16_t)(1U << (p.register_write_id - 1U));
+        if (address == 0x21U) {
+            p.position_modes &= (uint16_t)~bit;
+            p.pwm_modes &= (uint16_t)~bit;
+            if (report->status == MOTOR_WRITE_OK) {
+                if (report->verified_value == 0U) p.position_modes |= bit;
+                if (report->verified_value == 2U) p.pwm_modes |= bit;
+            }
+            ++p.generation;
+            p.ever_command = false;
+            p.direct = p.raw_preview = false;
+            p.pid_restart = true;
+            p.verified = p.position_modes | p.pwm_modes;
         }
-        p.mode_write_id = 0U;
-        ++p.generation;
-        p.ever_command = false;
-        p.direct = p.raw_preview = false;
-        p.pid_restart = true;
-        if (p.phase == MOTOR_CONTROL_READY || p.phase == MOTOR_CONTROL_BLOCKED) {
-            publish_uniform_mode();
-        }
+        p.register_write_id = 0U;
+        p.dirty = true;
     }
     taskEXIT_CRITICAL();
 }
@@ -296,13 +364,14 @@ uint8_t pwm_control_submit_raw(const int16_t duty[12],uint16_t sequence){
     if(!duty)return YPWM_INVALID_PAYLOAD;
     const bool armed=host_protocol_is_armed();bool zero=true;
     taskENTER_CRITICAL();
+    if(p.phase==MOTOR_CONTROL_REGISTER_WRITE){taskEXIT_CRITICAL();return YPWM_REGISTER_WRITE_ACTIVE;}
     if(p.backend!=YPWM_PID || p.verified != YPWM_ALL_MASK || p.phase == MOTOR_CONTROL_BLOCKED){taskEXIT_CRITICAL();return YPWM_PWM_MODE_REQUIRED;}
     for(unsigned i=0;i<12;++i){
         if(duty[i]<-YPWM_DUTY_LIMIT||duty[i]>YPWM_DUTY_LIMIT){
             taskEXIT_CRITICAL();return YPWM_INVALID_PAYLOAD;}
         if(duty[i])zero=false;
     }
-    if(p.mode_write_id||p.raw_pending||p.raw_result_pending){taskEXIT_CRITICAL();return YPWM_BUSY;}
+    if(p.register_write_id||p.raw_pending||p.raw_result_pending){taskEXIT_CRITICAL();return YPWM_BUSY;}
     const bool preview=!armed&&zero&&host_protocol_get_state()==HOST_FSM_DISARMED&&
         p.phase==MOTOR_CONTROL_READY;
     if(host_protocol_is_stop_requested()||(!preview&&(!armed||!p.arm_allowed||
@@ -319,7 +388,7 @@ bool pwm_control_take_raw_result(uint16_t *sequence,uint8_t *result){
 }
 bool pwm_control_status(uint8_t b[YPWM_STATUS_LENGTH],bool force){
     const uint32_t now=milliseconds();taskENTER_CRITICAL();
-    if(p.mode_write_id||(!force&&(!p.dirty||now-p.status_ms<YPWM_STATUS_PERIOD_MS))){
+    if(p.register_write_id||(!force&&(!p.dirty||now-p.status_ms<YPWM_STATUS_PERIOD_MS))){
         taskEXIT_CRITICAL();return false;
     }
     const control_context s=p;p.dirty=false;p.status_ms=now;taskEXIT_CRITICAL();
@@ -702,7 +771,16 @@ void motor_control_service(void)
         service_motor_boot();
         return;
     }
-    if (s.mode_write_id) return;
+    if (s.phase == MOTOR_CONTROL_REGISTER_WRITE) {
+        taskENTER_CRITICAL();
+        if (p.phase == MOTOR_CONTROL_REGISTER_WRITE &&
+            !p.register_check_pending && !p.register_write_id &&
+            host_protocol_is_stop_requested() && !host_protocol_is_armed()) {
+            begin_stop(YPWM_REASON_LINK);
+        }
+        taskEXIT_CRITICAL();
+        return;
+    }
     if (s.raw_pending && s.raw_preview) {
         service_raw(&s);
         return;

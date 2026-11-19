@@ -50,6 +50,8 @@ enum message_type {
     MESSAGE_GET_MOTOR_REGISTER = 0x0CU,
     MESSAGE_SET_MOTOR_REGISTER = 0x0DU,
     MESSAGE_SET_MOTOR_PWM = YPWM_DIRECT_MESSAGE,
+    MESSAGE_ENTER_REGISTER_WRITE = YPWM_ENTER_REGISTER_WRITE_MESSAGE,
+    MESSAGE_EXIT_REGISTER_WRITE = YPWM_EXIT_REGISTER_WRITE_MESSAGE,
     MESSAGE_ACK = 0x80U,
     MESSAGE_NACK = 0x81U,
     MESSAGE_HELLO_ACK = 0x82U,
@@ -339,7 +341,7 @@ static void send_hello_ack(protocol_context_t *context)
         1U, 0U, 0U,                         /* firmware semantic version */
         YERTLE_PROTOCOL_VERSION,
         0x01U | YPWM_CAPABILITY | YPWM_IDLE_MONITOR_CAPABILITY | YPWM_DIRECT_CAPABILITY,
-        14U | (YPWM_REGISTER_MODE_CAPABILITY >> 8U), 0U, 0U /* cache, calibration, PID detail and register modes */
+        14U | ((YPWM_REGISTER_MODE_CAPABILITY | YPWM_REGISTER_WRITE_CAPABILITY) >> 8U), 0U, 0U /* cache, calibration, PID detail and register modes */
     };
     send_frame(context, MESSAGE_HELLO_ACK, payload, sizeof(payload));
 }
@@ -402,6 +404,11 @@ static void send_motor_register(protocol_context_t *context, const motor_registe
 static bool register_access_allowed(void)
 {
     return host_protocol_get_state() == HOST_FSM_DISARMED && !host_protocol_is_stop_requested();
+}
+
+static bool register_write_allowed(void)
+{
+    return register_access_allowed() && motor_control_register_write_active();
 }
 
 static bool start_position_offsets(protocol_context_t *context, uint16_t sequence)
@@ -475,14 +482,12 @@ static void service_motor_register_write(protocol_context_t *context)
     motor_register_write_report_t report = motor_register_initial_report();
 
     /* The motor-control reservation prevents ARM during a mode write. */
-    if (!register_access_allowed()) {
+    if (!register_write_allowed()) {
         report.status = report.primary_status = MOTOR_WRITE_INVALID_STATE;
-    } else if (request.address != 0x21U) {
-        report = motor_device_write_register(&request, register_access_allowed);
-    } else if (motor_control_begin_mode_write(request.motor_id)) {
-        context->lease_established = false;
-        report = motor_device_write_register(&request, register_access_allowed);
-        motor_control_finish_mode_write(&report);
+    } else if (motor_control_begin_register_write(request.motor_id)) {
+        if (request.address == 0x21U) context->lease_established = false;
+        report = motor_device_write_register(&request, register_write_allowed);
+        motor_control_finish_register_write(request.address, &report);
     } else {
         report.status = report.primary_status = MOTOR_WRITE_INVALID_STATE;
     }
@@ -514,6 +519,10 @@ static void handle_motor_register_write(protocol_context_t *context, uint16_t se
     }
     if (length>YERTLE_REGISTER_WRITE_PAYLOAD_MAX) {
         send_result(context,MESSAGE_NACK,MESSAGE_SET_MOTOR_REGISTER,sequence,ERROR_INVALID_REGISTER);
+        return;
+    }
+    if (!motor_control_register_write_active()) {
+        send_result(context,MESSAGE_NACK,MESSAGE_SET_MOTOR_REGISTER,sequence,YPWM_REGISTER_WRITE_REQUIRED);
         return;
     }
     int free_slot=-1;
@@ -671,7 +680,7 @@ static bool can_arm(const protocol_context_t *context)
     return context->lease_established &&
            (context->state == HOST_FSM_DISARMED) &&
            !host_protocol_is_stop_requested() && !context->register_job_active && !context->offsets_job_active &&
-           motor_control_can_arm() &&
+           !motor_control_register_write_active() && motor_control_can_arm() &&
            motor_device_register_lock_uncertain_mask() == 0U &&
            (TickType_t)(xTaskGetTickCount() - context->last_host_heartbeat_tick) <
                pdMS_TO_TICKS(YERTLE_HOST_TIMEOUT_MS);
@@ -807,11 +816,18 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
     if (context->host_connected && context->state==HOST_FSM_DISARMED &&
         !context->lease_established &&
         (type==MESSAGE_GET_SENSOR_FEEDBACK || type==MESSAGE_GET_FSM_STATE ||
-         type==MESSAGE_GET_UART_STATS ||
+         type==MESSAGE_GET_UART_STATS || type==MESSAGE_ENTER_REGISTER_WRITE ||
+         type==MESSAGE_EXIT_REGISTER_WRITE || type==MESSAGE_SET_MOTOR_REGISTER ||
          (type==MESSAGE_GET_MOTOR_REGISTER && raw[5]==3U && raw[6]==0U &&
           motor_register_request_valid(raw[7],raw[8],raw[9])))){
         context->last_idle_monitor_tick=xTaskGetTickCount();
         context->idle_monitor_seen=true;
+    }
+
+    if (motor_control_register_write_active() &&
+        (type==MESSAGE_SET_JOINT_TARGETS || type==MESSAGE_SET_MOTOR_PWM || type==MESSAGE_HEARTBEAT)) {
+        send_result(context,MESSAGE_NACK,type,sequence,YPWM_REGISTER_WRITE_ACTIVE);
+        return;
     }
 
     switch (type) {
@@ -826,6 +842,20 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
         const uint8_t error=pwm_control_submit_raw(duty,sequence);
         if(error)send_result(context,MESSAGE_NACK,type,sequence,error);
         /* Success is acknowledged by service_pwm after actuator UART TX. */
+        break;
+    }
+    case MESSAGE_ENTER_REGISTER_WRITE:
+    case MESSAGE_EXIT_REGISTER_WRITE: {
+        uint8_t result;
+        if (!context->host_connected) result = ERROR_NOT_CONNECTED;
+        else if (context->register_job_active || context->offsets_job_active) result = ERROR_QUERY_BUSY;
+        else result = motor_control_set_register_write(type == MESSAGE_ENTER_REGISTER_WRITE);
+        if (result == YPWM_OK) {
+            context->lease_established = false;
+            context->last_idle_monitor_tick = xTaskGetTickCount();
+            context->idle_monitor_seen = true;
+        }
+        send_result(context,result==YPWM_OK?MESSAGE_ACK:MESSAGE_NACK,type,sequence,result);
         break;
     }
     case MESSAGE_SET_MOTOR_REGISTER:

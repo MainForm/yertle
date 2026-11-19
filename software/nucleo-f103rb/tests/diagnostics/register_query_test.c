@@ -282,6 +282,7 @@ int main(void)
     assert(read_calls==1U && tx_calls==1U && !context.register_job_active);
     /* Document's payload golden vector; completion ACK, never acceptance ACK. */
     const uint8_t golden[]={1U,0x15U,1U,1U,0x20U};
+    (void)motor_control_set_register_write(true);
     context=reset(); set_payload(&context,0x1234U,golden,sizeof(golden));
     assert(context.register_job_active && write_calls==0U && tx_calls==0U);
     assert(!start_position_offsets(&context, 9U));
@@ -384,7 +385,9 @@ int main(void)
     context=reset(); context.host_connected=context.lease_established=true;
     set_payload(&context,9U,golden,5U); assert(!can_arm(&context));
     uncertain_mask=1U; service_motor_register_write(&context); assert(!can_arm(&context));
-    uncertain_mask=0U; assert(can_arm(&context));
+    uncertain_mask=0U; assert(!can_arm(&context));
+    (void)motor_control_set_register_write(false); assert(can_arm(&context));
+    (void)motor_control_set_register_write(true);
 
     /* Fixed cache never evicts an unexpired entry to allow a duplicate write.
      * Past the documented retention window, sequence reuse is a NEW request. */

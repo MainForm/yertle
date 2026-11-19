@@ -54,7 +54,9 @@ static void reset(void){
 }
 static void change_mode(unsigned id, uint8_t value, motor_register_write_status_t status)
 {
-    assert(motor_control_begin_mode_write((uint8_t)id));
+    assert(motor_control_set_register_write(true)==YPWM_OK);
+    assert(motor_control_register_write_active());
+    assert(motor_control_begin_register_write((uint8_t)id));
     assert(!motor_control_can_arm() && !motor_control_accepts_targets());
     motor_register_write_report_t report = motor_register_initial_report();
     report.status = status;
@@ -64,7 +66,8 @@ static void change_mode(unsigned id, uint8_t value, motor_register_write_status_
         else physical_pwm &= (uint16_t)~bit;
         report.verified_value = value;
     }
-    motor_control_finish_mode_write(&report);
+    motor_control_finish_register_write(0x21U,&report);
+    assert(motor_control_set_register_write(false)==YPWM_OK);
 }
 static void configure_pwm(void)
 {
@@ -124,7 +127,7 @@ static void uniform_mode_tests(void)
     for (unsigned id=1;id<=12;++id) change_mode(id,0,MOTOR_WRITE_OK);
     assert(motor_control_position_ready() && motor_control_can_arm());
     armed=true;
-    assert(!motor_control_begin_mode_write(1));
+    assert(!motor_control_begin_register_write(1));
 }
 static void direct_pwm_tests(void){
  int16_t raw[12]={0};uint16_t seq;uint8_t result;

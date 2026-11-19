@@ -8,8 +8,11 @@ bool motor_control_accepts_targets(void){return true;}
 bool motor_control_can_arm(void){return true;}
 void motor_control_on_armed(void){}
 void motor_control_connection_reset(void){}
-bool motor_control_begin_mode_write(uint8_t id){(void)id;return false;}
-void motor_control_finish_mode_write(const motor_register_write_report_t *r){(void)r;}
+static bool register_write_mode;
+uint8_t motor_control_set_register_write(bool enter){register_write_mode=enter;return YPWM_OK;}
+bool motor_control_register_write_active(void){return register_write_mode;}
+bool motor_control_begin_register_write(uint8_t id){(void)id;return register_write_mode;}
+void motor_control_finish_register_write(uint8_t address,const motor_register_write_report_t *r){(void)address;(void)r;}
 uint8_t pwm_control_submit_raw(const int16_t d[12],uint16_t s){(void)d;(void)s;return YPWM_PWM_MODE_REQUIRED;}
 bool pwm_control_take_raw_result(uint16_t *s,uint8_t *r){(void)s;(void)r;return false;}
 bool pwm_control_status(uint8_t b[YPWM_STATUS_LENGTH],bool force){(void)b;(void)force;return false;}
