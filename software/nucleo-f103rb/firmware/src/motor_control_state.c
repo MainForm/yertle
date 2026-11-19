@@ -204,7 +204,7 @@ static void begin_stop(uint8_t reason)
         p.raw_result = YPWM_INVALID_STATE;
     }
     p.arm_allowed = false;
-    if (p.phase != MOTOR_CONTROL_STOPPING) {
+    if (p.phase != MOTOR_CONTROL_STOPPING && p.phase != MOTOR_CONTROL_REGISTER_WRITE) {
         p.phase = MOTOR_CONTROL_STOPPING;
         p.reason = reason;
         ++p.generation;
@@ -771,6 +771,39 @@ static void service_motor_boot(void)
     taskEXIT_CRITICAL();
 }
 
+static void service_register_write_stop(void)
+{
+    taskENTER_CRITICAL();
+    if (p.phase != MOTOR_CONTROL_REGISTER_WRITE ||
+        p.register_check_pending || p.register_write_id ||
+        !host_protocol_is_stop_requested() || host_protocol_is_armed()) {
+        taskEXIT_CRITICAL();
+        return;
+    }
+    if (!p.unknown && !p.torque) {
+        host_protocol_complete_safe_stop();
+        taskEXIT_CRITICAL();
+        return;
+    }
+    p.register_check_pending = true;
+    taskEXIT_CRITICAL();
+
+    /* The drive stop path can send PWM zero, which may enable torque. */
+    uint16_t unknown = YPWM_ALL_MASK;
+    const bool off = motor_device_set_torque(false) == MOTOR_DEVICE_OK &&
+        motor_device_verify_torque_off(&unknown);
+
+    taskENTER_CRITICAL();
+    p.register_check_pending = false;
+    p.unknown = unknown;
+    p.dirty = true;
+    if (off) {
+        p.torque = 0U;
+        host_protocol_complete_safe_stop();
+    }
+    taskEXIT_CRITICAL();
+}
+
 void motor_control_service(void)
 {
     control_context s=snapshot();const uint32_t now=milliseconds();
@@ -780,14 +813,7 @@ void motor_control_service(void)
         return;
     }
     if (s.phase == MOTOR_CONTROL_REGISTER_WRITE) {
-        taskENTER_CRITICAL();
-        if (p.phase == MOTOR_CONTROL_REGISTER_WRITE &&
-            !p.register_check_pending && !p.register_write_id &&
-            host_protocol_is_stop_requested() && !host_protocol_is_armed()) {
-            if (!p.unknown && !p.torque) host_protocol_complete_safe_stop();
-            else begin_stop(YPWM_REASON_LINK);
-        }
-        taskEXIT_CRITICAL();
+        service_register_write_stop();
         return;
     }
     if (s.raw_pending && s.raw_preview) {
