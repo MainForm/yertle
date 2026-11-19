@@ -187,7 +187,7 @@ static void publish_uniform_mode(void)
     const bool uniform = p.position_modes == YPWM_ALL_MASK || p.pwm_modes == YPWM_ALL_MASK;
     p.verified = p.position_modes | p.pwm_modes;
     p.arm_allowed = uniform && p.unknown == 0U;
-    p.phase = p.arm_allowed ? MOTOR_CONTROL_READY : MOTOR_CONTROL_BLOCKED;
+    p.phase = p.arm_allowed ? MOTOR_CONTROL_READY : MOTOR_CONTROL_FAILED;
     if (uniform) p.backend = p.pwm_modes == YPWM_ALL_MASK ? YPWM_PID : YPWM_POSITION;
     p.result = p.arm_allowed ? YPWM_OK : YPWM_MODE_FAILED;
     p.reason = p.arm_allowed ? YPWM_REASON_NONE : p.unknown ? YPWM_REASON_MODE :
@@ -251,7 +251,7 @@ uint8_t motor_control_set_register_write(bool enter)
         return YPWM_BUSY;
     }
     const bool writing = p.phase == MOTOR_CONTROL_REGISTER_WRITE;
-    const bool idle = p.phase == MOTOR_CONTROL_READY || p.phase == MOTOR_CONTROL_BLOCKED;
+    const bool idle = p.phase == MOTOR_CONTROL_READY || p.phase == MOTOR_CONTROL_FAILED;
     if (!writing && !idle) {
         taskEXIT_CRITICAL();
         return YPWM_INVALID_STATE;
@@ -373,7 +373,7 @@ uint8_t pwm_control_submit_raw(const int16_t duty[12],uint16_t sequence){
     const bool armed=host_protocol_is_armed();bool zero=true;
     taskENTER_CRITICAL();
     if(p.phase==MOTOR_CONTROL_REGISTER_WRITE){taskEXIT_CRITICAL();return YPWM_REGISTER_WRITE_ACTIVE;}
-    if(p.backend!=YPWM_PID || p.verified != YPWM_ALL_MASK || p.phase == MOTOR_CONTROL_BLOCKED){taskEXIT_CRITICAL();return YPWM_PWM_MODE_REQUIRED;}
+    if(p.backend!=YPWM_PID || p.verified != YPWM_ALL_MASK || p.phase == MOTOR_CONTROL_FAILED){taskEXIT_CRITICAL();return YPWM_PWM_MODE_REQUIRED;}
     for(unsigned i=0;i<12;++i){
         if(duty[i]<-YPWM_DUTY_LIMIT||duty[i]>YPWM_DUTY_LIMIT){
             taskEXIT_CRITICAL();return YPWM_INVALID_PAYLOAD;}
@@ -837,7 +837,7 @@ void motor_control_service(void)
     }
     if (s.phase == MOTOR_CONTROL_STOPPING) {
         service_stop(&s, now);
-    } else if (s.phase == MOTOR_CONTROL_BLOCKED && s.unknown) {
+    } else if (s.phase == MOTOR_CONTROL_FAILED && s.unknown) {
         if (host_protocol_get_state() == HOST_FSM_BOOT) return;
         (void)motor_device_torque_mask(YPWM_ALL_MASK, false);
         uint16_t unknown = YPWM_ALL_MASK;
@@ -847,7 +847,7 @@ void motor_control_service(void)
         p.dirty = true;
         taskEXIT_CRITICAL();
         if (!unknown && !host_protocol_is_armed()) host_protocol_complete_safe_stop();
-    } else if (s.phase == MOTOR_CONTROL_BLOCKED &&
+    } else if (s.phase == MOTOR_CONTROL_FAILED &&
                !host_protocol_is_armed() && host_protocol_is_stop_requested()) {
         host_protocol_complete_safe_stop();
     }

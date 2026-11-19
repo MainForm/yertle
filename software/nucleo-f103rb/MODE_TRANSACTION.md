@@ -15,7 +15,7 @@ disconnect, restart and later write failures. Calibration retains its separate
 F103 Flash storage.
 
 EVENT4 keeps its layout. The former epoch word holds a configuration generation.
-BLOCKED reason 16 identifies mixed modes and 17 indicates an unverified mode.
+FAILED reason 16 identifies mixed modes and 17 indicates an unverified mode.
 SET_CONTROL_MODE (0x0E) is no longer supported.
 
 REGISTER_WRITE is motor FSM phase 10, advertised by HELLO capability 0x4000.
@@ -25,7 +25,7 @@ While open, heartbeat and 0x06/0x0F requests receive NACK 23
 (REGISTER_WRITE_ACTIVE). Writes outside the session receive NACK 24
 (REGISTER_WRITE_REQUIRED), and failed entry torque confirmation receives
 NACK 25 (TORQUE_OFF_UNVERIFIED). Exit or link loss returns to READY or
-BLOCKED according to verified modes; a new heartbeat is required to ARM.
+FAILED according to verified modes; a new heartbeat is required to ARM.
 A safety stop waits for any register write or torque check already in progress.
 If torque OFF is confirmed it completes immediately in REGISTER_WRITE.
 Otherwise it sends torque OFF and verifies it in REGISTER_WRITE, retrying until
