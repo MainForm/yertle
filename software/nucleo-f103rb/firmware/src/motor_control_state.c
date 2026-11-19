@@ -318,6 +318,14 @@ void motor_control_finish_register_write(uint8_t address, const motor_register_w
     taskENTER_CRITICAL();
     if (p.register_write_id) {
         const uint16_t bit = (uint16_t)(1U << (p.register_write_id - 1U));
+        /* Calibration writes the torque register. A failed verification can
+         * leave torque unconfirmed, as can a failed initial torque read. */
+        if (!report->torque_off_confirmed && report->status != MOTOR_WRITE_OK &&
+            ((report->failure_stage == MOTOR_WRITE_STAGE_TORQUE &&
+              report->last_read_address == MOTOR_REGISTER_CALIBRATION_COMMAND) ||
+             (address == MOTOR_REGISTER_CALIBRATION_COMMAND && report->target_write_attempted))) {
+            p.unknown |= bit;
+        }
         if (address == 0x21U) {
             p.position_modes &= (uint16_t)~bit;
             p.pwm_modes &= (uint16_t)~bit;
@@ -776,7 +784,8 @@ void motor_control_service(void)
         if (p.phase == MOTOR_CONTROL_REGISTER_WRITE &&
             !p.register_check_pending && !p.register_write_id &&
             host_protocol_is_stop_requested() && !host_protocol_is_armed()) {
-            begin_stop(YPWM_REASON_LINK);
+            if (!p.unknown && !p.torque) host_protocol_complete_safe_stop();
+            else begin_stop(YPWM_REASON_LINK);
         }
         taskEXIT_CRITICAL();
         return;

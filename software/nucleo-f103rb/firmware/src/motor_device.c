@@ -508,6 +508,7 @@ static motor_register_write_report_t write_register_transaction(const motor_regi
         report.servo_error=data.servo_error;
         report.status=MOTOR_WRITE_INVALID_STATE; goto done;
     }
+    report.torque_off_confirmed=true;
     stage=MOTOR_WRITE_STAGE_RESPONSE_LEVEL;
     report.status=write_io_status(read_for_report(id,STS3215_REG_RESP_LEVEL,1U,&data,&report));
     report.servo_error=data.servo_error;
@@ -544,13 +545,14 @@ static motor_register_write_report_t write_register_transaction(const motor_regi
         report.status=write_io_status(write_for_report(id,request->address,request->data,1U,response_level,&report));
         vTaskDelay(pdMS_TO_TICKS(10U));
         const motor_register_status_t torque_status=read_for_report(id,STS3215_REG_TORQUE_SWITCH,1U,&data,&report);
+        report.torque_off_confirmed=torque_status==MOTOR_REGISTER_OK && data.data[0]==0U;
         if (torque_status==MOTOR_REGISTER_OK && data.data[0]!=0U) {
             /* Keep this disarmed even if the servo interpreted the special value
              * as a torque switch write. Never repeat the calibration command. */
             const uint8_t off=0U;
             stage=MOTOR_WRITE_STAGE_TORQUE;
             (void)write_for_report(id,STS3215_REG_TORQUE_SWITCH,&off,1U,response_level,&report);
-            (void)read_for_report(id,STS3215_REG_TORQUE_SWITCH,1U,&data,&report);
+            report.torque_off_confirmed=read_for_report(id,STS3215_REG_TORQUE_SWITCH,1U,&data,&report)==MOTOR_REGISTER_OK && data.data[0]==0U;
             report.status=MOTOR_WRITE_INVALID_STATE; goto done;
         }
         if (report.status!=MOTOR_WRITE_OK) goto done;

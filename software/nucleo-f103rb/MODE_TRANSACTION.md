@@ -26,4 +26,7 @@ While open, heartbeat and 0x06/0x0F requests receive NACK 23
 (REGISTER_WRITE_REQUIRED), and failed entry torque confirmation receives
 NACK 25 (TORQUE_OFF_UNVERIFIED). Exit or link loss returns to READY or
 BLOCKED according to verified modes; a new heartbeat is required to ARM.
+A safety stop in REGISTER_WRITE completes in place using confirmed OFF,
+when no torque check or write is pending. Uncertain torque uses the normal
+stop path.
 Sensor feedback 0x09 stays available. Calibration offset reads stay disarmed.

@@ -91,7 +91,7 @@ typedef struct {
     motor_register_write_stage_t failure_stage;
     uint8_t servo_error, cleanup_servo_error;
     bool target_write_attempted, lock_restore_attempted, lock_restore_verified;
-    bool lock_deadline_exhausted;
+    bool lock_deadline_exhausted, torque_off_confirmed;
     uint8_t lock_expected, lock_actual, lock_read_status, lock_write_status;
     uint8_t lock_attempts, lock_read_servo_error, lock_write_servo_error;
     uint8_t first_lock_failure, first_lock_read_status, first_lock_write_status,

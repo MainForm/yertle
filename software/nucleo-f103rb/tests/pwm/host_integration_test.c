@@ -125,6 +125,11 @@ int main(void)
     assert(last_result==MESSAGE_NACK && last_error==ERROR_QUERY_BUSY);
     service_motor_register_write(&c);
     assert(last_result==MESSAGE_ACK);
+    request_safe_stop();
+    motor_control_service();
+    service_safety_state(&c);
+    assert(!host_protocol_is_stop_requested() && motor_control_register_write_active());
+    assert(c.state==HOST_FSM_DISARMED && torque_mask==0 && on_count==0);
     write_mode(&c,1,2,MESSAGE_ACK);
     receive(&c,MESSAGE_HEARTBEAT,NULL,0);try_enter_control_ready(&c);
     assert(last_result==MESSAGE_NACK && last_error==YPWM_REGISTER_WRITE_ACTIVE);

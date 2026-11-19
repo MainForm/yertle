@@ -12,6 +12,8 @@ void calibration_memory_reset(void);
 static void seed_calibration(void){calibration_memory_reset();calibration_cache_init();
  const uint8_t zero[2]={0};for(unsigned id=1;id<=12;++id)assert(calibration_cache_observe((uint8_t)id,31,zero,2));}
 static uint32_t tick;static unsigned critical,on_count,off_count,write_count,completed;
+static unsigned off_verify_calls;
+static bool stop_during_off_check;
 static bool pwm_auto_enable;static uint16_t servo_torque_on;
 static bool stop_requested,armed,off_ok,mode_ok,feedback_ok,write_ok,cancel_on;
 static uint16_t on_mask;static int16_t sent[12];static motor_feedback_set_t feedback;
@@ -30,7 +32,20 @@ void host_protocol_complete_safe_stop(void){++completed;stop_requested=false;}
 bool motor_device_validate_targets(const motor_target_set_t *g){if(!g)return false;for(unsigned i=0;i<12;++i)if(g->motor[i].position>4095||g->motor[i].speed>32767)return false;return true;}
 motor_device_status_t motor_device_set_torque(bool on){assert(!critical&&!on);++off_count;if(off_ok)servo_torque_on=0;return off_ok?MOTOR_DEVICE_OK:MOTOR_DEVICE_UART_ERROR;}
 motor_device_status_t motor_device_torque_mask(uint16_t mask,bool on){assert(!critical);if(on){++on_count;on_mask=mask;if(cancel_on)motor_control_stop(YPWM_REASON_RELEASE);}else{++off_count;if(off_ok)servo_torque_on&=(uint16_t)~mask;}return off_ok?MOTOR_DEVICE_OK:MOTOR_DEVICE_UART_ERROR;}
-bool motor_device_verify_torque_off(uint16_t *unknown){assert(!critical);*unknown=off_ok?servo_torque_on:YPWM_ALL_MASK;return off_ok&&!servo_torque_on;}
+bool motor_device_verify_torque_off(uint16_t *unknown)
+{
+    assert(!critical);
+    ++off_verify_calls;
+    if (stop_during_off_check) {
+        stop_during_off_check=false;
+        const unsigned before=completed;
+        stop_requested=true;
+        motor_control_service();
+        assert(completed==before);
+    }
+    *unknown=off_ok?servo_torque_on:YPWM_ALL_MASK;
+    return off_ok&&!servo_torque_on;
+}
 bool motor_device_verify_modes(uint8_t backend,uint16_t mask,uint16_t *verified){assert(!critical);(void)backend;*verified=mode_ok?mask:0;return mode_ok;}
 void motor_device_read_modes(uint16_t *position, uint16_t *pwm)
 {
@@ -44,6 +59,7 @@ static uint8_t phase(void){uint8_t b[YPWM_STATUS_LENGTH];assert(pwm_control_stat
 static uint8_t reason(void){uint8_t b[YPWM_STATUS_LENGTH];assert(pwm_control_status(b,true));return b[7];}
 static void reset(void){
  seed_calibration();pwm_auto_enable=false;servo_torque_on=0;
+ off_verify_calls=0;stop_during_off_check=false;
  tick=100;critical=on_count=off_count=write_count=completed=0;on_mask=0;stop_requested=armed=false;
  off_ok=mode_ok=feedback_ok=write_ok=true;cancel_on=false;memset(sent,0,sizeof sent);
  physical_pwm=missing_modes=0;
@@ -97,6 +113,52 @@ static void current_is_host_owned(int16_t raw,bool all){
  /* A PC release still stops PWM and verifies torqueOFF after high telemetry. */
  motor_control_stop(YPWM_REASON_RELEASE);
  stopped(YPWM_REASON_RELEASE);assert(sent[3]==0&&off_count>0);
+}
+static void register_write_safe_stop_tests(void)
+{
+    reset();
+    assert(motor_control_set_register_write(true)==YPWM_OK);
+    const unsigned previous_checks=off_verify_calls, previous_off=off_count;
+    stop_requested=true;
+    motor_control_service();
+    assert(completed==1 && phase()==MOTOR_CONTROL_REGISTER_WRITE && !motor_control_can_arm());
+    assert(off_verify_calls==previous_checks && off_count==previous_off && write_count==0);
+
+    reset();
+    stop_during_off_check=true;
+    assert(motor_control_set_register_write(true)==YPWM_INVALID_STATE);
+    assert(completed==0 && phase()==MOTOR_CONTROL_REGISTER_WRITE);
+    motor_control_service();
+    assert(completed==1 && phase()==MOTOR_CONTROL_REGISTER_WRITE);
+
+    assert(motor_control_begin_register_write(1));
+    stop_requested=true;
+    motor_control_service();
+    assert(completed==1);
+    motor_register_write_report_t report=motor_register_initial_report();
+    report.status=MOTOR_WRITE_OK;
+    motor_control_finish_register_write(0x15U,&report);
+    motor_control_service();
+    assert(completed==2 && phase()==MOTOR_CONTROL_REGISTER_WRITE);
+
+    assert(motor_control_begin_register_write(1));
+    report.status=MOTOR_WRITE_IO_ERROR;
+    report.target_write_attempted=true;
+    report.torque_off_confirmed=true;
+    motor_control_finish_register_write(MOTOR_REGISTER_CALIBRATION_COMMAND,&report);
+    stop_requested=true;
+    motor_control_service();
+    assert(completed==3 && phase()==MOTOR_CONTROL_REGISTER_WRITE);
+
+    assert(motor_control_begin_register_write(1));
+    report.torque_off_confirmed=false;
+    motor_control_finish_register_write(MOTOR_REGISTER_CALIBRATION_COMMAND,&report);
+    servo_torque_on=1;
+    stop_requested=true;
+    motor_control_service();
+    assert(completed==3 && phase()==MOTOR_CONTROL_STOPPING);
+    motor_control_service();
+    assert(completed==4 && phase()==1U && !servo_torque_on);
 }
 static void uniform_mode_tests(void)
 {
@@ -367,7 +429,7 @@ static void common_position_lifecycle_test(void)
 }
 
 int main(void){
- common_position_lifecycle_test();uint8_t b[YPWM_STATUS_LENGTH];
+ register_write_safe_stop_tests();common_position_lifecycle_test();uint8_t b[YPWM_STATUS_LENGTH];
  removed_time_limits_and_retained_target_ttl();
  speed_acc_do_not_shape_pwm();
  return_first_tests();motor_polarity_service_tests();pid_trace_tests();calibrated_pid_tests();uniform_mode_tests();direct_pwm_tests();
