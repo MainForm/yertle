@@ -606,7 +606,8 @@ static void send_motor_feedback(protocol_context_t *context, const motor_feedbac
 /* GET_SENSOR_FEEDBACK can opt in to readiness without changing the legacy reply. */
 #define SENSOR_FEEDBACK_REQUEST_IMU_READY 0x01U
 
-static void send_imu_feedback(protocol_context_t *context, const imu_feedback_t *feedback, bool include_ready)
+static void send_imu_feedback(protocol_context_t *context, const imu_feedback_t *feedback,
+                              uint32_t snapshot_uptime_ms, bool include_ready)
 {
     uint8_t payload[24] = { 0 };
     const int16_t values[7] = {
@@ -616,7 +617,8 @@ static void send_imu_feedback(protocol_context_t *context, const imu_feedback_t 
     };
     for (uint8_t b = 0U; b < 4U; ++b) {
         payload[b] = (uint8_t)(feedback->sequence >> (8U * b));
-        payload[4U + b] = (uint8_t)(feedback->uptime_ms >> (8U * b));
+        /* Existing hosts assemble motor and IMU frames by this shared snapshot key. */
+        payload[4U + b] = (uint8_t)(snapshot_uptime_ms >> (8U * b));
     }
     payload[8] = feedback->valid ? 1U : 0U;
     if (include_ready) payload[9] = feedback->ready ? 2U : 1U;
@@ -913,7 +915,7 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
             optical_encode(optical_payload,sequence,feedback.sequence,feedback.uptime_ms,&flow);
             send_frame(context,OPTICAL_FLOW_MESSAGE_TYPE,optical_payload,sizeof optical_payload);
             send_motor_feedback(context, &feedback);
-            send_imu_feedback(context, &imu, extended_sensor_feedback);
+            send_imu_feedback(context, &imu, feedback.uptime_ms, extended_sensor_feedback);
         }
         break;
     }

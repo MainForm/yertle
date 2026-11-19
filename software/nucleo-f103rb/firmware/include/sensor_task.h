@@ -9,7 +9,7 @@
 
 typedef struct {
     uint32_t sequence;
-    uint32_t uptime_ms;
+    uint32_t uptime_ms; /* IMU read completion time when valid. */
     bool ready;
     bool valid;
     imu_raw_sample_t raw;

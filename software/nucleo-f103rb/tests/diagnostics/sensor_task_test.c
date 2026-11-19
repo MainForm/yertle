@@ -62,7 +62,7 @@ static void check_feedback_during_imu(void)
     assert(sensor_get_extended_feedback_snapshot(&paired_motor, &imu, &flow));
     assert(paired_motor.sequence == cycles - 1U && imu.sequence == paired_motor.sequence);
     assert(paired_motor.motor[0].position == (int16_t)(cycles - 1U));
-    assert(imu.uptime_ms == paired_motor.uptime_ms);
+    assert(imu.uptime_ms == (imu.valid ? paired_motor.uptime_ms + 1U : 0U));
 }
 
 bool imu_device_init(imu_device_t *device)
@@ -85,6 +85,7 @@ bool imu_device_read(imu_device_t *device, imu_raw_sample_t *sample)
         return false;
     }
     sample->gyro_x = 123;
+    ++tick; /* IMU I/O completes after the motor sample. */
     return true;
 }
 
@@ -98,7 +99,7 @@ bool pmw3901_device_init(pmw3901_device_t *device)
     assert(imu.sequence == cycles && imu.valid);
     ++initializations;
     assert(initializations == 1U);
-    assert(tick == (missing_at_boot ? 1000U : 1020U));
+    assert(tick == (missing_at_boot ? 1001U : 1021U));
     assert(cycles == (missing_at_boot ? 51U : 52U));
     tick += 85U;  /* Synchronous initialization crosses four sensor periods. */
     ++device->feedback.epoch;
@@ -112,14 +113,15 @@ bool pmw3901_device_service(pmw3901_device_t *device)
     assert(!cache_locked);
     ++services;
     if (services == 1U && !missing_at_boot) {
-        assert(tick == 0U);
+        assert(tick == (imu_missing_at_boot ? 0U : 1U));
         tick += 2U;
         device->feedback.ready = false;
         device->feedback.state = PMW_RETRY;
         return false;
     }
     assert(services == (missing_at_boot ? 1U : 2U));
-    assert(tick == (missing_at_boot ? 1100U : 1120U));
+    assert(tick == (missing_at_boot ? 1101U : 1121U));
+    device->feedback.uptime_ms = ++tick;
     device->feedback.valid = true;
     return true;
 }
@@ -132,16 +134,18 @@ void vTaskDelayUntil(TickType_t *previous, TickType_t increment)
     assert(increment == 20U && *previous + increment > tick);
     assert(sensor_get_extended_feedback_snapshot(&motor, &imu, &flow));
     assert(motor.sequence == cycles && imu.sequence == cycles);
-    assert(motor.motor[0].position == (int16_t)cycles && motor.uptime_ms == imu.uptime_ms);
+    assert(motor.motor[0].position == (int16_t)cycles);
     const bool imu_expected = (!imu_missing_at_boot || tick >= 1000U) &&
                               (!imu_fail_at_runtime || tick < 20U || tick >= 1020U);
     assert(imu.ready == imu_expected && imu.valid == imu_expected);
     assert(imu.raw.gyro_x == (imu_expected ? 123 : 0));
+    assert(imu.uptime_ms == (imu_expected ? motor.uptime_ms + 1U : 0U));
     if (initializations == 0U) {
         assert(!flow.ready && flow.state == PMW_RETRY);
     }
     if (flow.valid) {
         assert(flow.ready && flow.epoch == 2U);
+        assert(flow.uptime_ms == imu.uptime_ms + 1U);
         longjmp(finished, 1);
     }
     *previous += increment;

@@ -12,6 +12,7 @@ static int16_t duty[12];static motor_target_set_t native_target;static uint16_t 
 static unsigned detail_frames,stats_frames;static bool boot_off_ok=true;
 static uint8_t last_mode_status[YPWM_STATUS_LENGTH];
 static uint8_t imu_tx_valid, imu_tx_status;
+static uint32_t motor_tx_sample, motor_tx_uptime_ms;
 static bool imu_ready, imu_valid;
 static unsigned tx_order,write_diag_order,result_order;static uint8_t mode_fail_id,servo_modes[12];
 
@@ -25,7 +26,11 @@ bool host_uart_write_bytes(const uint8_t *data,size_t n){uint8_t raw[YERTLE_PROT
  if(type==MESSAGE_EVENT&&raw[7]==8){assert(raw[5]==28);++stats_frames;}
  if(type==MESSAGE_EVENT&&raw[7]==YPWM_EVENT_CODE){assert(raw[5]==YPWM_STATUS_LENGTH);memcpy(last_mode_status,raw+7,sizeof last_mode_status);}
  if(type==REGISTER_WRITE_DIAGNOSTICS_TYPE){write_diag_order=tx_order;assert(raw[5]==64);}
- if(type==MESSAGE_IMU_FEEDBACK){assert(raw[5]==24);imu_tx_valid=raw[15];imu_tx_status=raw[16];}
+ if(type==MESSAGE_MOTOR_FEEDBACK){motor_tx_sample=ypwm_u32(raw+7);motor_tx_uptime_ms=ypwm_u32(raw+11);}
+ if(type==MESSAGE_IMU_FEEDBACK){
+  assert(raw[5]==24 && ypwm_u32(raw+7)==motor_tx_sample && ypwm_u32(raw+11)==motor_tx_uptime_ms);
+  imu_tx_valid=raw[15];imu_tx_status=raw[16];
+ }
  if(type==MESSAGE_ACK||type==MESSAGE_NACK){last_result=type;last_error=raw[10];result_order=tx_order;}return true;
 }
 bool host_uart_try_read(uint8_t *b,bool *d){(void)b;*d=false;return false;}
@@ -200,4 +205,12 @@ int main(void)
 }
 
 bool sensor_get_extended_feedback_snapshot(motor_feedback_set_t *m, imu_feedback_t *i, pmw3901_feedback_t *f)
-{memset(i,0,sizeof *i);i->ready=imu_ready;i->valid=imu_valid;memset(f,0,sizeof *f);return sensor_get_motor_feedback_snapshot(m);}
+{
+    const bool received = sensor_get_motor_feedback_snapshot(m);
+    *i = (imu_feedback_t){
+        .sequence = m->sequence, .uptime_ms = imu_valid ? m->uptime_ms + 2U : 0U,
+        .ready = imu_ready, .valid = imu_valid
+    };
+    memset(f,0,sizeof *f);
+    return received;
+}

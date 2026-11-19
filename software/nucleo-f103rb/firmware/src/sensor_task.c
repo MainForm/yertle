@@ -76,11 +76,13 @@ void sensor_task(void *argument)
         }
 
         imu.sequence = sample.sequence;
-        imu.uptime_ms = sample.uptime_ms;
         const bool imu_ready = imu_device->ready;
         if (imu_ready || (int32_t)(xTaskGetTickCount() - next_imu_probe) >= 0) {
             if (imu_ready || imu_device_init(imu_device)) {
                 imu.valid = imu_device_read(imu_device, &imu.raw);
+                if (imu.valid) {
+                    imu.uptime_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+                }
             }
             if (!imu.valid) {
                 next_imu_probe = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_RETRY_MS);
