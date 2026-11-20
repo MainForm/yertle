@@ -233,7 +233,8 @@ I2C diagnostics). If a failure has occurred, IMU_FEEDBACK appends 29 bytes:
 failure sequence, failure MCU uptime (zero before scheduler start), transfer
 elapsed and stage elapsed in microseconds (four u32 LE); SR1, SR2, CR1 and
 PB6/PB7 pin levels (four u16 LE); operation, stage, reason, MPU register and
-detail (five u8). Detail is the observed byte for a WHO_AM_I mismatch. The
+detail (five u8). Detail is the observed byte for a WHO_AM_I mismatch, or
+`0x80` for a DMA transfer error at receive stage (10), reason 3. The
 most recent failure is captured before I2C recovery and retained across valid
 samples. Without a failure, the reply remains 24 bytes.
 

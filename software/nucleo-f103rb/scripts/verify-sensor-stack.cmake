@@ -129,7 +129,8 @@ set(imu_recovery sensor_task imu_device_init imu_i2c_init recover_lines)
 check_path(imu_bus_clear ${imu_recovery} clear_stuck_sda wait_pin us_to_cycles)
 check_path(imu_busy_workaround ${imu_recovery} apply_busy_erratum_workaround wait_pin us_to_cycles)
 check_path(imu_probe sensor_task imu_device_init imu_i2c_read select_register address_device wait_event wait_status us_to_cycles)
-check_path(imu_sample sensor_task imu_device_read imu_i2c_read receive_multiple wait_event wait_status us_to_cycles)
+check_path(imu_sample sensor_task imu_device_read imu_i2c_read receive_multiple finish_transfer wait_status record_failure)
+check_path(imu_sample_dma_deadline sensor_task imu_device_read imu_i2c_read receive_multiple service_rx_dma stop_rx_dma)
 
 check_path(optical_init_read sensor_task pmw3901_device_init check_id read_spi
     pmw3901_spi_read exchange wait_flag capture_failure)
@@ -167,6 +168,7 @@ if(NOT linker_source MATCHES "_Min_Stack_Size = (0x[0-9a-fA-F]+);")
     message(FATAL_ERROR "Cannot determine startup stack reservation")
 endif()
 math(EXPR stack_bytes "${CMAKE_MATCH_1}")
+check_path(imu_dma_irq DMA1_Channel7_IRQHandler service_rx_dma stop_rx_dma)
 check_path(optical_startup_read main pmw3901_device_init check_id read_spi
     pmw3901_spi_read exchange wait_flag capture_failure)
 check_path(optical_startup_write main pmw3901_device_init write_spi
