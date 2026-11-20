@@ -22,7 +22,7 @@ bool feedback_buffer_init(const sensor_devices_t *devices)
     if (feedback_mutex == NULL) {
         feedback_mutex = xSemaphoreCreateMutex();
     }
-    latest_imu_feedback = (imu_feedback_t){ .ready = devices->imu.ready };
+    latest_imu_feedback = (imu_feedback_t){ .ready = devices->imu.ready, .failure = devices->imu.failure };
     latest_flow_feedback = devices->optical_flow.feedback;
     return feedback_mutex != NULL;
 }
@@ -59,6 +59,8 @@ void sensor_task(void *argument)
     TickType_t last_wake = xTaskGetTickCount();
     TickType_t next_imu_probe = last_wake + pdMS_TO_TICKS(SENSOR_RETRY_MS);
     TickType_t next_flow_probe = last_wake + pdMS_TO_TICKS(SENSOR_RETRY_MS);
+    uint32_t last_imu_failure = imu_device->failure.sequence;
+    uint32_t failure_uptime_ms = 0U; /* Zero denotes a failure before the scheduler. */
 
     for (;;) {
         motor_feedback_set_t sample = { 0 };
@@ -89,7 +91,13 @@ void sensor_task(void *argument)
             }
         }
 
+        if (imu_device->failure.sequence != last_imu_failure) {
+            last_imu_failure = imu_device->failure.sequence;
+            failure_uptime_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        }
         imu.ready = imu_device->ready;
+        imu.failure = imu_device->failure;
+        imu.failure_uptime_ms = failure_uptime_ms;
         if (motor_published && xSemaphoreTake(feedback_mutex, portMAX_DELAY) == pdTRUE) {
             latest_imu_feedback = imu;
             paired_motor_slot = latest_motor_slot;

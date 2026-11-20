@@ -228,6 +228,15 @@ initialization; the separate valid byte describes the measurement. Older
 firmware rejects the extended request with NACK code 2 (invalid length), so
 clients can retry with an empty payload. Request and reply types are unchanged.
 
+HELLO capability `0x00010000` allows sensor option `0x03` (readiness plus IMU
+I2C diagnostics). If a failure has occurred, IMU_FEEDBACK appends 29 bytes:
+failure sequence, failure MCU uptime (zero before scheduler start), transfer
+elapsed and stage elapsed in microseconds (four u32 LE); SR1, SR2, CR1 and
+PB6/PB7 pin levels (four u16 LE); operation, stage, reason, MPU register and
+detail (five u8). Detail is the observed byte for a WHO_AM_I mismatch. The
+most recent failure is captured before I2C recovery and retained across valid
+samples. Without a failure, the reply remains 24 bytes.
+
 ## EEPROM position-offset query
 
 `GET_POSITION_OFFSETS` (`0x0B`) is a read-only request accepted in DISARMED

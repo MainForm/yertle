@@ -11,7 +11,9 @@ static TickType_t tick=100;static unsigned critical,on_count,native_writes;
 static int16_t duty[12];static motor_target_set_t native_target;static uint16_t torque_mask;static uint8_t last_result,last_error;
 static unsigned detail_frames,stats_frames;static bool boot_off_ok=true;
 static uint8_t last_mode_status[YPWM_STATUS_LENGTH];
-static uint8_t imu_tx_valid, imu_tx_status;
+static uint8_t imu_tx_valid, imu_tx_status, imu_tx_length;
+static uint32_t imu_tx_failure_sequence;
+static bool attach_imu_failure;
 static uint32_t motor_tx_sample, motor_tx_uptime_ms;
 static bool imu_ready, imu_valid;
 static unsigned tx_order,write_diag_order,result_order;static uint8_t mode_fail_id,servo_modes[12];
@@ -28,7 +30,13 @@ bool host_uart_write_bytes(const uint8_t *data,size_t n){uint8_t raw[YERTLE_PROT
  if(type==REGISTER_WRITE_DIAGNOSTICS_TYPE){write_diag_order=tx_order;assert(raw[5]==64);}
  if(type==MESSAGE_MOTOR_FEEDBACK){motor_tx_sample=ypwm_u32(raw+7);motor_tx_uptime_ms=ypwm_u32(raw+11);}
  if(type==MESSAGE_IMU_FEEDBACK){
-  assert(raw[5]==24 && ypwm_u32(raw+7)==motor_tx_sample && ypwm_u32(raw+11)==motor_tx_uptime_ms);
+  assert((raw[5]==24 || raw[5]==53) && ypwm_u32(raw+7)==motor_tx_sample && ypwm_u32(raw+11)==motor_tx_uptime_ms);
+  imu_tx_length=raw[5];
+  if (imu_tx_length==53) {
+      imu_tx_failure_sequence=ypwm_u32(raw+31);
+      assert(ypwm_u32(raw+35)==99U && ypwm_u32(raw+39)==1250U);
+      assert(ypwm_u16(raw+47)==0x0400U && raw[57]==3U && raw[58]==0x3BU);
+  }
   imu_tx_valid=raw[15];imu_tx_status=raw[16];
  }
  if(type==MESSAGE_ACK||type==MESSAGE_NACK){last_result=type;last_error=raw[10];result_order=tx_order;}return true;
@@ -109,7 +117,16 @@ int main(void)
     receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&imu_status_request,1);
     assert(imu_tx_status==2U&&imu_tx_valid);
     receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,NULL,0);
-    assert(imu_tx_status==0U&&imu_tx_valid);
+    assert(imu_tx_status==0U&&imu_tx_valid&&imu_tx_length==24U);
+    const uint8_t imu_failure_request=0x03U;
+    receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&imu_failure_request,1);
+    assert(imu_tx_length==24U); /* No failure has been recorded. */
+    attach_imu_failure=true;
+    receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&imu_status_request,1);
+    assert(imu_tx_length==24U); /* Readiness-only clients retain the old wire format. */
+    receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&imu_failure_request,1);
+    assert(imu_tx_length==53U && imu_tx_failure_sequence==7U && imu_tx_valid);
+    attach_imu_failure=false;
     receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&bad_sensor_flag,1);
     assert(last_result==MESSAGE_NACK&&last_error==ERROR_INVALID_FLAGS);
     assert(!c.lease_established);
@@ -211,6 +228,10 @@ bool sensor_get_extended_feedback_snapshot(motor_feedback_set_t *m, imu_feedback
         .sequence = m->sequence, .uptime_ms = imu_valid ? m->uptime_ms + 2U : 0U,
         .ready = imu_ready, .valid = imu_valid
     };
+    if (attach_imu_failure) {
+        i->failure = (imu_i2c_failure_t){ .sequence=7U, .transfer_us=1250U, .sr1=0x0400U, .reason=3U, .reg=0x3BU };
+        i->failure_uptime_ms = 99U;
+    }
     memset(f,0,sizeof *f);
     return received;
 }

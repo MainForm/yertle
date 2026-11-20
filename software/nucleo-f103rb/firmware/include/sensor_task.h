@@ -13,6 +13,8 @@ typedef struct {
     bool ready;
     bool valid;
     imu_raw_sample_t raw;
+    imu_i2c_failure_t failure;
+    uint32_t failure_uptime_ms;
 } imu_feedback_t;
 
 /* Owned by main(), then used by sensor_task for the life of the scheduler. */

@@ -140,17 +140,25 @@ int main(void)
     assert(!imu_device_read(&device, &sample) && !device.ready);
     assert(sample.gyro_z == 7 && i2c.CR1 == 0U && !primask);
     assert(cycles - begin >= 1000U * 64U && cycles - begin < 2000U * 64U);
+    assert(device.failure.sequence == 1U && device.failure.reg == 0x3BU);
+    assert(device.failure.operation == 2U && device.failure.stage == 10U &&
+           device.failure.reason == 1U && device.failure.stage_us >= 1000U);
     suppress_receive = false;
     assert(initialize(&device) && imu_device_read(&device, &sample));
 
+    assert(device.failure.sequence == 1U); /* Retain evidence across recovery. */
     /* Delays spread across successful flags must still hit the transaction cap. */
     poll_step_us = 800U;
     assert(!imu_device_read(&device, &sample) && i2c.CR1 == 0U && !primask);
+    assert(device.failure.sequence == 2U && device.failure.reason == 2U &&
+           device.failure.transfer_us >= 10000U);
     poll_step_us = 1U;
     assert(initialize(&device));
 
     nack_address = true;
     assert(!imu_device_read(&device, &sample) && i2c.CR1 == 0U);
+    assert(device.failure.sequence == 3U && device.failure.stage == 5U &&
+           device.failure.reason == 3U && (device.failure.sr1 & I2C_SR1_AF));
     nack_address = false;
     assert(initialize(&device));
     suppress_start = true;

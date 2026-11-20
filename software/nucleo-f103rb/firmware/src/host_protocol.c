@@ -341,7 +341,8 @@ static void send_hello_ack(protocol_context_t *context)
         1U, 0U, 0U,                         /* firmware semantic version */
         YERTLE_PROTOCOL_VERSION,
         0x01U | YPWM_CAPABILITY | YPWM_IDLE_MONITOR_CAPABILITY | YPWM_DIRECT_CAPABILITY,
-        14U | ((YPWM_REGISTER_MODE_CAPABILITY | YPWM_REGISTER_WRITE_CAPABILITY) >> 8U), 0U, 0U /* cache, calibration, PID detail and register modes */
+        14U | ((YPWM_REGISTER_MODE_CAPABILITY | YPWM_REGISTER_WRITE_CAPABILITY) >> 8U),
+        1U, 0U /* capability 0x00010000: IMU I2C failure details */
     };
     send_frame(context, MESSAGE_HELLO_ACK, payload, sizeof(payload));
 }
@@ -605,11 +606,12 @@ static void send_motor_feedback(protocol_context_t *context, const motor_feedbac
 
 /* GET_SENSOR_FEEDBACK can opt in to readiness without changing the legacy reply. */
 #define SENSOR_FEEDBACK_REQUEST_IMU_READY 0x01U
+#define SENSOR_FEEDBACK_REQUEST_IMU_FAILURE 0x02U
 
 static void send_imu_feedback(protocol_context_t *context, const imu_feedback_t *feedback,
-                              uint32_t snapshot_uptime_ms, bool include_ready)
+                              uint32_t snapshot_uptime_ms, uint8_t options)
 {
-    uint8_t payload[24] = { 0 };
+    uint8_t payload[53] = { 0 };
     const int16_t values[7] = {
         feedback->raw.accel_x, feedback->raw.accel_y, feedback->raw.accel_z,
         feedback->raw.temperature, feedback->raw.gyro_x, feedback->raw.gyro_y,
@@ -621,14 +623,32 @@ static void send_imu_feedback(protocol_context_t *context, const imu_feedback_t 
         payload[4U + b] = (uint8_t)(snapshot_uptime_ms >> (8U * b));
     }
     payload[8] = feedback->valid ? 1U : 0U;
-    if (include_ready) payload[9] = feedback->ready ? 2U : 1U;
+    if (options & SENSOR_FEEDBACK_REQUEST_IMU_READY) payload[9] = feedback->ready ? 2U : 1U;
     if (feedback->valid) {
         for (uint8_t i = 0U; i < 7U; ++i) {
             payload[10U + i * 2U] = (uint8_t)values[i];
             payload[11U + i * 2U] = (uint8_t)((uint16_t)values[i] >> 8U);
         }
     }
-    send_frame(context, MESSAGE_IMU_FEEDBACK, payload, sizeof(payload));
+    const imu_i2c_failure_t *failure = &feedback->failure;
+    uint16_t length = 24U;
+    if ((options & SENSOR_FEEDBACK_REQUEST_IMU_FAILURE) && failure->sequence != 0U) {
+        ypwm_put32(payload + 24, failure->sequence);
+        ypwm_put32(payload + 28, feedback->failure_uptime_ms);
+        ypwm_put32(payload + 32, failure->transfer_us);
+        ypwm_put32(payload + 36, failure->stage_us);
+        ypwm_put16(payload + 40, failure->sr1);
+        ypwm_put16(payload + 42, failure->sr2);
+        ypwm_put16(payload + 44, failure->cr1);
+        ypwm_put16(payload + 46, failure->pin_levels);
+        payload[48] = failure->operation;
+        payload[49] = failure->stage;
+        payload[50] = failure->reason;
+        payload[51] = failure->reg;
+        payload[52] = failure->detail;
+        length = sizeof(payload);
+    }
+    send_frame(context, MESSAGE_IMU_FEEDBACK, payload, length);
 }
 
 static void transition_state(protocol_context_t *context, host_fsm_state_t next,
@@ -804,7 +824,9 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
         return;
     }
 
-    if (extended_sensor_feedback && raw[YERTLE_PROTOCOL_HEADER_SIZE] != SENSOR_FEEDBACK_REQUEST_IMU_READY) {
+    const uint8_t sensor_options = extended_sensor_feedback ? raw[YERTLE_PROTOCOL_HEADER_SIZE] : 0U;
+    if (extended_sensor_feedback && sensor_options != SENSOR_FEEDBACK_REQUEST_IMU_READY &&
+        sensor_options != (SENSOR_FEEDBACK_REQUEST_IMU_READY | SENSOR_FEEDBACK_REQUEST_IMU_FAILURE)) {
         send_result(context, MESSAGE_NACK, type, sequence, ERROR_INVALID_FLAGS);
         return;
     }
@@ -915,7 +937,7 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
             optical_encode(optical_payload,sequence,feedback.sequence,feedback.uptime_ms,&flow);
             send_frame(context,OPTICAL_FLOW_MESSAGE_TYPE,optical_payload,sizeof optical_payload);
             send_motor_feedback(context, &feedback);
-            send_imu_feedback(context, &imu, feedback.uptime_ms, extended_sensor_feedback);
+            send_imu_feedback(context, &imu, feedback.uptime_ms, sensor_options);
         }
         break;
     }

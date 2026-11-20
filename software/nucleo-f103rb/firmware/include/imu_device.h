@@ -16,7 +16,14 @@ typedef struct {
 } imu_raw_sample_t;
 
 typedef struct {
+    uint32_t sequence, transfer_us, stage_us;
+    uint16_t sr1, sr2, cr1, pin_levels;
+    uint8_t operation, stage, reason, reg, detail;
+} imu_i2c_failure_t;
+
+typedef struct {
     bool ready;
+    imu_i2c_failure_t failure;
 } imu_device_t;
 
 /* Hardware I2C1 on PB6=SCL, PB7=SDA with 3.3 V pull-ups.
