@@ -26,6 +26,13 @@ class EstimatedCurrentTests(unittest.TestCase):
         env = self.make_env([[7,0,0] + [0]*9, [8,0,0] + [0]*9, [9,0,0] + [0]*9])
         torch.testing.assert_close(mod.estimated_total_current_excess(env, 1.0), torch.tensor([0.,1.,4.], dtype=torch.float64))
 
+    def test_low_current_reward_is_linear_and_clamped(self):
+        env = self.make_env([[value,0,0] + [0]*9 for value in (0, 3.5, 7, 8)])
+        torch.testing.assert_close(mod.estimated_low_total_current_reward(env, 1.0),
+                                   torch.tensor([1., .5, 0., 0.], dtype=torch.float64))
+        with self.assertRaises(ValueError):
+            mod.estimated_low_total_current_reward(env, 1.0, threshold_a=0)
+
     def test_linked_thigh_shin_motor_torques(self):
         env = self.make_env([[0,2,1] + [0]*9, [0,-2,-1] + [0]*9])
         torch.testing.assert_close(mod.estimated_motor_current_sum(env, 2.0), torch.tensor([4.,4.], dtype=torch.float64))
@@ -46,6 +53,15 @@ class EstimatedCurrentTests(unittest.TestCase):
     def test_registration_parameters(self):
         tree = ast.parse((path.parent / 'flat_env_cfg_reward.py').read_text(encoding='utf8'))
         configure = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'configure_rewards')
+        low = next(n for n in configure.body if isinstance(n, ast.Assign) and
+                   any(isinstance(t, ast.Attribute) and t.attr == 'estimated_low_total_current_reward' for t in n.targets))
+        low_rewards = NS()
+        low_ns = {'rewards': low_rewards, 'RewTerm': lambda **kw:NS(**kw), 'SceneEntityCfg': managers.SceneEntityCfg,
+                  'estimated_low_total_current_reward': mod.estimated_low_total_current_reward}
+        exec(compile(ast.Module(body=[low], type_ignores=[]), str(path), 'exec'), low_ns)
+        self.assertEqual(low_rewards.estimated_low_total_current_reward.weight, .2)
+        self.assertEqual(low_rewards.estimated_low_total_current_reward.params['threshold_a'], 7.)
+        self.assertAlmostEqual(low_rewards.estimated_low_total_current_reward.params['amp_per_nm'], 2.5/(19.5*.0980665))
         assignment = next(n for n in configure.body if isinstance(n, ast.Assign) and
                           any(isinstance(t, ast.Attribute) and t.attr == 'estimated_total_current_excess' for t in n.targets))
         rewards = NS()

@@ -37,6 +37,15 @@ def estimated_motor_current_sum(env, amp_per_nm: float, asset_cfg=SceneEntityCfg
     return estimated_leg_current_sums(env, amp_per_nm, asset_cfg).sum(dim=-1)
 
 
+def estimated_low_total_current_reward(env, amp_per_nm: float, threshold_a: float = 7.0,
+                                       asset_cfg=SceneEntityCfg('robot')):
+    """Linear reward from 1 at zero estimated current to 0 at 7 A or above."""
+    if not math.isfinite(threshold_a) or threshold_a <= 0:
+        raise ValueError('threshold_a must be finite and positive')
+    total = estimated_motor_current_sum(env, amp_per_nm, asset_cfg)
+    return torch.clamp(1.0 - total / threshold_a, min=0.0, max=1.0)
+
+
 def estimated_total_current_excess(env, amp_per_nm: float, threshold_a: float = 7.0,
                                    scale_a: float = 1.0, asset_cfg=SceneEntityCfg('robot')):
     """Squared aggregate proxy excess; threshold/scale are amperes."""

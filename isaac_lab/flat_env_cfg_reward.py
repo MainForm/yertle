@@ -18,7 +18,7 @@ from . import phase_generator
 from .foot_geometry import foot_sole_contact_velocities
 from .ground_contact import GroundContactPenalty
 from .motor_operating_range import MotorRawTransform, OperatingRangeCost
-from .estimated_current_reward import estimated_total_current_excess, estimated_leg_current_excess
+from .estimated_current_reward import estimated_total_current_excess, estimated_leg_current_excess, estimated_low_total_current_reward
 
 FOOT_NAMES = ("lf_shin", "rf_shin", "lb_shin", "rb_shin")
 SHOULDER_NAMES = ("lf_shoulder", "rf_shoulder", "lb_shoulder", "rb_shoulder")
@@ -123,6 +123,10 @@ def configure_rewards(cfg: LocomotionVelocityRoughEnvCfg) -> None:
     rewards.foot_workspace_barrier = RewTerm(func=foot_workspace_barrier, weight=-0.02, params={})
     rewards.energy = RewTerm(func=joint_energy_l1, weight=-2.0e-5, params={"asset_cfg": SceneEntityCfg("robot", joint_names=".*")})
     # Provisional 7.4-V locked-rotor ratio: not measured battery current.
+    rewards.estimated_low_total_current_reward = RewTerm(
+        func=estimated_low_total_current_reward, weight=0.20,
+        params={"amp_per_nm": 2.5 / (19.5 * 0.0980665), "threshold_a": 7.0,
+                "asset_cfg": SceneEntityCfg("robot")})
     rewards.estimated_total_current_excess = RewTerm(
         func=estimated_total_current_excess, weight=-0.30,
         params={"amp_per_nm": 2.5 / (19.5 * 0.0980665), "threshold_a": 8.0,
