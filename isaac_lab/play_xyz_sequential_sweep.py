@@ -35,7 +35,7 @@ parser.add_argument('--velocity-limit-sim', type=float, default=None, help='Phys
 parser.add_argument("--task", type=str, default="flat", choices=["flat", "rough"])
 parser.add_argument('--trot-support-penalties', action='store_true', help='Enable v6.20.3 support reward terms for evaluation; does not change policy inputs/actions.')
 parser.add_argument('--disable-rewards', action='store_true', help='Skip reward term calculations during playback; reward values become zero.')
-parser.add_argument('--explicit-linked-motor', action='store_true', help='Use linked motor PID with 20ms PWM hold, 1ms back-EMF physics, solver 64, and motor-space penalties (flat task).')
+parser.add_argument('--explicit-linked-motor', action='store_true', help='Use linked motor PID and direct current model at 20ms, 1ms physics, solver 64, and motor-space penalties (flat task).')
 parser.add_argument('--sim2real-contact', action='store_true', help='Use the training foot contact and body center-of-mass profile.')
 parser.add_argument('--motor-model-path', type=str, help='Load the recorded motor model used by the training run.')
 parser.add_argument("--checkpoint", type=str, required=True, help="Path to a saved model_*.pt")

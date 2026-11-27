@@ -16,25 +16,27 @@ with the joint-level `--effort-limit-sim` or `--velocity-limit-sim` options.
   The simulation assumes a fixed 20 ms feedback interval (the real firmware
   uses actual fresh-feedback dt) and rounds the output as the firmware does.
 - Firmware-style conditional integration blocks windup at its +/-1000 PWM
-  output limit. PWM is held for 20 ms, while motor torque is recomputed at
-  every 1 ms physics step from current speed. The subsequent 1.024 Nm torque
+  output limit. PWM and predicted current magnitude are held for 20 ms,
+  while torque direction is evaluated at each 1 ms physics step.
+  The subsequent 1.024 Nm torque
   clamp and 4.6 rad/s directional cutoff are simulation plant constraints
   and do not feed back into firmware anti-windup. An
   individually reset environment clears its own I state and is refreshed on
   the next physics write without advancing other environments' clocks. I,
-  previous measured position, held PWM, initialization and invalid-position
-  guard are included in environment checkpoints.
-- Ideal thigh/shin linkage and quasi-static back-EMF: the motor model uses
-  `torque = (1.024/800) * (PWM - 1000 * speed/4.6)` before clipping to
-  +/-1.024 Nm and applying the directional speed cutoff. It assumes an
-  **uncalibrated** standstill torque of 1.024 Nm at 800 PWM, and 4.6 rad/s
-  no-load speed at 1000 PWM. The corresponding no-load speed at 800 PWM is
-  3.68 rad/s. At zero PWM it assumes dynamic electrical braking; actual
-  driver coast/brake behavior is unknown. No inductance, supply-voltage sag,
-  measured current, thermal limits or communications delays are modeled.
-  Joint-level simulation effort/velocity
-  bounds are made nonbinding for this profile; use the signed-reference
-  release-position-limits event for the position stops.
+  previous measured position, previous command, held PWM and current,
+  initialization and invalid-position guard are included in environment checkpoints.
+- The six-term per-motor current model uses previous predicted current
+  (capped at 0.35 A and uncapped), signed target error (±65 raw), signed
+  motor speed (±3,000 raw/s for every motor), PWM magnitude, and signed
+  target change (±30 raw). It starts with zero current and clips the prediction
+  to 0–1.5 A. Each motor uses its own fitted coefficients. They are stored in
+  `configs/motor_current_six_terms.json` in physical motor ID order.
+- Torque magnitude is predicted current times the existing nominal drive
+  scale converted to Nm/A. Direction follows the sign of commanded PWM
+  minus the nominal speed-dependent opposing term. This conversion is an
+  approximation because the model was fitted to servo feedback current.
+  Joint-level effort and velocity bounds are made nonbinding for this
+  profile. The signed-reference event releases the joint position stops.
 - Motor speed 4.6 rad/s is also a directional drive cutoff evaluated every
   physics step, not a hard speed cap. Momentum, contact and gravity can carry
   the actual speed beyond it. Braking torque remains permitted.
@@ -58,7 +60,7 @@ for that checkpoint. Existing implicit checkpoints can be evaluated in this
 new physics as an experiment, but their behavior may differ. If starting from
 an implicit checkpoint, intentionally reset incompatible environment state
 with `--resume-env-state off`; fresh runs need no checkpoint. Checkpoints from
-the same explicit configuration can use the normal environment-state resume;
-earlier explicit checkpoints without the back-EMF configuration require an
-environment reset (`--resume-env-state off`).
+the same explicit configuration can use the normal environment-state resume.
+When continuing from an explicit checkpoint trained with the voltage model,
+use `--resume-env-state off` to load the policy and reset the environment.
 PhysX's internal solver state is not exactly restored by that mechanism.

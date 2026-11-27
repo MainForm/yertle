@@ -73,7 +73,7 @@ def run_trial(env):
         torch.testing.assert_close(view.get_material_properties(),props)
         return {k:[v.start,v.stop] for k,v in indices.items()}
 
-    # For PWM replay use the same voltage-sag and torque path after the PID stage.
+    # For PWM replay use the same current and torque path after the PID stage.
     # Hardware polarity is -1 and the physical motor-ID signs are unchanged.
     compute=type(drive).compute
     body=textwrap.dedent(inspect.getsource(compute))

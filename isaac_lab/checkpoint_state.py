@@ -9,6 +9,8 @@ import torch
 
 SCHEMA = 1
 EPHEMERAL = {'extras', '_yertle_sole_vertex_mask'}
+ACTUATOR_STATE_FIELDS = ('integral_pwm', 'previous_raw', 'pid_initialized', 'pid_guard',
+                         'motor_pwm', 'motor_current_a', 'previous_goal_raw')
 
 
 def cpu_tree(value):
@@ -138,8 +140,7 @@ class FlatEnvState:
         physics = {name: getattr(view, 'get_' + name)().cpu().clone()
                    for name in ('masses', 'inertias', 'coms', 'material_properties')}
         actuator_pid_states = {
-            name: {key: cpu_tree(getattr(actuator, key)) for key in
-                   ('integral_pwm', 'previous_raw', 'pid_initialized', 'pid_guard', 'motor_pwm')}
+            name: {key: cpu_tree(getattr(actuator, key)) for key in ACTUATOR_STATE_FIELDS}
             for name, actuator in robot.actuators.items() if hasattr(actuator, 'integral_pwm')
         }
         return dict(schema=SCHEMA, config_digest=self.digest, num_envs=e.num_envs,
@@ -166,6 +167,8 @@ class FlatEnvState:
         saved_pid = state.get('actuator_pid_states', {})
         if set(current_pid) != set(saved_pid):
             raise ValueError('Actuator PID checkpoint state differs; use --resume-env-state off for an intentional reset')
+        if any(set(saved) != set(ACTUATOR_STATE_FIELDS) for saved in saved_pid.values()):
+            raise ValueError('Actuator state layout differs; use --resume-env-state off for an intentional reset')
         if objects.keys() != state['objects'].keys():
             raise ValueError('Environment continuation term layout differs')
         # restore_to writes the saved poses/velocities, without simulating a step.
@@ -183,7 +186,7 @@ class FlatEnvState:
             restore_attrs(objects[key], saved)
         robot.data._previous_joint_vel.copy_(state['robot_previous_joint_vel'].to(e.device))
         for name, actuator in current_pid.items():
-            for key in ('integral_pwm', 'previous_raw', 'pid_initialized', 'pid_guard', 'motor_pwm'):
+            for key in ACTUATOR_STATE_FIELDS:
                 restore_value(getattr(actuator, key), saved_pid[name][key], f'actuator/{name}/{key}')
             actuator._pid_last_step.fill_(-1)
             actuator._refresh_mask.zero_()

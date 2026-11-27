@@ -1,4 +1,4 @@
-"""Run inside Isaac Sim: verify held PWM across real physics steps."""
+"""Run inside Isaac Sim: verify held PWM and current across real physics steps."""
 import argparse
 import sys
 from pathlib import Path
@@ -29,14 +29,29 @@ env = gym.make('Isaac-Velocity-Flat-Yertle-v0', cfg=cfg)
 env.reset()
 drive = env.unwrapped.scene['robot'].actuators['legs']
 calls = []
+prediction_steps = []
 original = drive.compute
+predict = drive.current_model.predict
+
+
+def record_prediction(*values, **kwargs):
+    prediction_steps.append(drive._sim.current_time_step_index)
+    return predict(*values, **kwargs)
+
+
+drive.current_model.predict = record_prediction
+
+
 def record(*values, **kwargs):
     index = drive._sim.current_time_step_index
     previous = drive.motor_pwm.clone()
+    previous_current = drive.motor_current_a.clone()
     pending = drive._refresh_pending
     result = original(*values, **kwargs)
     changed = bool(torch.any(drive.motor_pwm != previous))
-    calls.append((index, pending, changed))
+    current = drive.motor_current_a
+    assert bool(torch.isfinite(current).all() and (current >= 0).all() and (current <= 1.5).all())
+    calls.append((index, pending, changed, bool(torch.any(current != previous_current))))
     return result
 drive.compute = record
 with torch.inference_mode():
@@ -45,8 +60,10 @@ with torch.inference_mode():
 assert len(calls) == 40, calls
 assert all(b[0] == a[0] + 1 for a, b in zip(calls, calls[1:])), calls
 origin = calls[0][0]
-assert all(not changed for index, pending, changed in calls if (index - origin) % 20 != 0 and not pending), calls
-assert all(calls[i][2] for i in (0, 20)), calls
-print(f'LINKED_CLOCK_OK calls={len(calls)} first={origin} last={calls[-1][0]} changed={[i for i, _, c in calls if c]}', flush=True)
+assert all(not pwm and not current for index, pending, pwm, current in calls if (index - origin) % 20 != 0 and not pending), calls
+assert prediction_steps == [origin, origin + 20], prediction_steps
+assert all(calls[i][2] for i in (0, 20)) and calls[20][3], calls
+print(f'LINKED_CLOCK_OK calls={len(calls)} first={origin} last={calls[-1][0]} '
+      f'current_predictions={prediction_steps} current_changed={[i for i, _, _, current in calls if current]}', flush=True)
 env.close()
 app.close()

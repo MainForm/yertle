@@ -12,6 +12,7 @@ import torch
 
 
 RANGE_CSV = Path(__file__).resolve().parent / "configs" / "contact_operating_ranges.csv"
+RAW_PER_RAD = 4096 / (2 * math.pi)
 MOTOR_JOINT_NAMES = tuple(f"{leg}_{kind}" for leg in ("rf", "lf", "rb", "lb")
                           for kind in ("shin", "thigh", "shoulder"))
 MOTOR_SIGNS = (1, 1, 1, -1, -1, 1, 1, 1, -1, -1, -1, -1)
@@ -71,7 +72,7 @@ class MotorRawTransform:
         delta = q[:, self.indices] - self.reference
         # Direct addition also avoids TF32 matrix-multiply precision changes.
         delta[:, (0, 3, 6, 9)] += delta[:, (1, 4, 7, 10)]
-        return 2048 + delta * self.signs * (4096 / (2 * math.pi))
+        return 2048 + delta * self.signs * RAW_PER_RAD
 
 
 class OperatingRangeCost:

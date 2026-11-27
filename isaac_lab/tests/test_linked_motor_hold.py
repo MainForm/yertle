@@ -9,7 +9,7 @@ from unittest.mock import patch
 import torch
 from isaac_lab.motor_operating_range import MotorRawTransform
 from isaac_lab.firmware_pid_torch import firmware_pid_step
-from isaac_lab.motor_drive_math import MotorSupplySag
+from isaac_lab.motor_current_model import MotorCurrentModel
 
 
 def load_actuator():
@@ -43,8 +43,10 @@ class LinkedMotorHoldTests(unittest.TestCase):
         self.drive.computed_effort = torch.zeros(2, 12)
         self.drive.motor_effort = torch.zeros(2, 12)
         self.drive.motor_pwm = torch.zeros(2, 12)
-        self.drive.motor_supply = MotorSupplySag(device='cpu', dtype=torch.float32)
-        self.drive.motor_terminal_voltage = self.drive.motor_supply.baseline_v.expand_as(self.drive.motor_pwm).clone()
+        self.drive.current_model = MotorCurrentModel(device='cpu', dtype=torch.float32,
+                                                    nm_per_pwm=self.drive.cfg.nm_per_pwm)
+        self.drive.motor_current_a = torch.zeros(2, 12)
+        self.drive.previous_goal_raw = torch.zeros(2, 12)
         self.drive.integral_pwm = torch.zeros(2, 12)
         self.drive.previous_raw = torch.zeros(2, 12)
         self.drive.pid_initialized = torch.zeros(2, 12, dtype=torch.bool)
@@ -73,39 +75,58 @@ class LinkedMotorHoldTests(unittest.TestCase):
             torch.testing.assert_close(self.step(0.04), first)
         self.assertFalse(torch.equal(self.step(0.04), first))
 
-    def test_first_step_applies_supply_drop_to_torque(self):
+    def test_first_step_predicts_current_then_converts_it_to_torque(self):
         effort = self.step(0.02)
         ids = self.drive.raw_transform.indices
-        no_drop_effort = self.drive.cfg.nm_per_pwm * self.drive.motor_pwm[:, ids]
-        self.assertTrue(torch.all(self.drive.motor_terminal_voltage < self.drive.motor_supply.baseline_v))
-        self.assertTrue(torch.all(effort[:, ids].abs() < no_drop_effort.abs()))
+        zero = torch.zeros(2, 12)
+        goal = self.drive.raw_transform(torch.full((2, 12), 0.02)).round()
+        measured = self.drive.raw_transform(zero).round()
+        pwm = self.drive.motor_pwm[:, ids]
+        current = self.drive.current_model.predict(zero, goal - measured, zero, pwm, zero)
+        self.assertTrue(torch.any(current > 0))
+        torch.testing.assert_close(self.drive.motor_current_a, current)
+        torch.testing.assert_close(effort[:, ids], current * self.drive.current_model.torque_per_amp * pwm.sign())
 
     def test_partial_reset_updates_only_reset_environment(self):
         first = self.step(0.02)
+        saved = self.drive.motor_current_a[1].clone()
         self.drive.reset(torch.tensor([0]))
+        self.assertEqual(self.drive.motor_current_a[0].abs().max().item(), 0.0)
+        self.assertEqual(self.drive.previous_goal_raw[0].abs().max().item(), 0.0)
         updated = self.step(0.04)
         self.assertFalse(torch.equal(updated[0], first[0]))
         torch.testing.assert_close(updated[1], first[1])
+        torch.testing.assert_close(self.drive.motor_current_a[1], saved)
         self.assertTrue(self.drive.pid_initialized[0].all())
 
-    def test_pwm_held_but_back_emf_responds_each_physics_step(self):
+    def test_pwm_and_current_held_while_torque_direction_can_change(self):
         self.step(0.02)
         held_pwm = self.drive.motor_pwm.clone()
+        held_current = self.drive.motor_current_a.clone()
         moving_torque = self.step(0.02, speed=10)
         torch.testing.assert_close(self.drive.motor_pwm, held_pwm)
+        torch.testing.assert_close(self.drive.motor_current_a, held_current)
         self.assertTrue(torch.all(moving_torque < 0))
         self.assertLessEqual(moving_torque.abs().max().item(), 1.024001)
 
     def test_extra_nonphysics_write_does_not_shift_or_double_integrate(self):
         self.step(0.02)
         first_i = self.drive.integral_pwm.clone()
+        first_current = self.drive.motor_current_a.clone()
         self.drive._sim.current_time_step_index -= 1
         self.step(0.02)
         torch.testing.assert_close(self.drive.integral_pwm, first_i)
+        torch.testing.assert_close(self.drive.motor_current_a, first_current)
         held = self.drive.motor_effort.clone()
         for _ in range(19):
             torch.testing.assert_close(self.step(0.04), held)
-        self.assertFalse(torch.equal(self.step(0.04), held))
+        with patch.object(self.drive.current_model, "predict", wraps=self.drive.current_model.predict) as predict:
+            self.assertFalse(torch.equal(self.step(0.04), held))
+        predicted_from = predict.call_args.args
+        torch.testing.assert_close(predicted_from[0], first_current)
+        delta = (self.drive.raw_transform(torch.full((2, 12), 0.04)).round()
+                 - self.drive.raw_transform(torch.full((2, 12), 0.02)).round())
+        torch.testing.assert_close(predicted_from[4], delta)
 
     def test_nonzero_simulator_start_aligns_to_first_action(self):
         self.drive._sim.current_time_step_index = 2

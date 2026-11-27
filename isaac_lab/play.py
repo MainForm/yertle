@@ -34,7 +34,7 @@ parser.add_argument('--velocity-limit-sim', type=float, default=None, help='Phys
 parser.add_argument("--task", type=str, default="flat", choices=["flat", "rough"])
 parser.add_argument('--trot-support-penalties', action='store_true', help='Enable v6.20.3 support reward terms for evaluation; does not change policy inputs/actions.')
 parser.add_argument('--disable-rewards', action='store_true', help='Skip reward term calculations during playback; reward values become zero.')
-parser.add_argument('--explicit-linked-motor', action='store_true', help='Use linked motor PID with 20ms PWM hold, 1ms back-EMF physics, solver 64, and motor-space penalties (flat task).')
+parser.add_argument('--explicit-linked-motor', action='store_true', help='Use linked motor PID and direct current model at 20ms, 1ms physics, solver 64, and motor-space penalties (flat task).')
 parser.add_argument('--sim2real-contact', action='store_true', help='Use the calibrated flat-task foot contact profile.')
 parser.add_argument("--checkpoint", type=str, required=True, help="Path to a saved model_*.pt")
 parser.add_argument("--num_envs", type=int, default=32)
@@ -194,6 +194,7 @@ def main():
         from isaac_lab.linked_motor_training import configure_linked_motor_actuator
         configure_linked_motor_actuator(env_cfg)
         drive = env_cfg.scene.robot.actuators['legs']
+        print(f'PLAY_MOTOR_CURRENT model={drive.current_model_revision}', flush=True)
         print(f'PLAY_EXPLICIT_LINKED_MOTOR torque_Nm=1.024 speed_cutoff_rad_s=4.6 free_speed_rad_s={drive.motor_free_speed} physics_dt=0.001 solver_position=64 control_period=0.020 pid_pwm={drive.kp_pwm},{drive.ki_pwm},{drive.kd_pwm} integral_limit_pwm={drive.integral_limit_pwm} speed_is_not_hard_limit=True', flush=True)
     if args_cli.sim2real_contact:
         from isaac_lab.sim2real_contact import configure_sim2real_contact

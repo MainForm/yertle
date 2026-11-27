@@ -305,7 +305,7 @@ def main():
         drive = base_env.scene['robot'].actuators['legs']
         instrument(drive, 'compute', 'actuator_nested')
         instrument(drive_module, 'firmware_pid_step', 'firmware_pid_nested')
-        instrument(drive.motor_supply, 'solve', 'supply_sag_nested')
+        instrument(drive.current_model, 'predict', 'motor_current_nested')
     class TimedRewardTerm:
         def __init__(self, original, label): self.original, self.label = original, label
         def __call__(self, *args, **kwargs):

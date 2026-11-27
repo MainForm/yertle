@@ -4,8 +4,9 @@ from isaaclab.actuators import IdealPDActuator, IdealPDActuatorCfg
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import configclass
 
-from .motor_drive_math import MotorSupplySag, joint_to_motor_velocity, limit_motor_effort, motor_to_joint_effort
-from .motor_operating_range import MotorRawTransform
+from .motor_current_model import MODEL_REVISION, MotorCurrentModel
+from .motor_drive_math import joint_to_motor_velocity, limit_motor_effort, motor_to_joint_effort
+from .motor_operating_range import MotorRawTransform, RAW_PER_RAD
 from .firmware_pid_torch import firmware_pid_step
 
 
@@ -20,8 +21,10 @@ class LinkedMotorActuator(IdealPDActuator):
         # Signed motor PWM in articulation order; held between controller ticks.
         self.motor_pwm = torch.zeros_like(self.motor_effort)
         self.raw_transform = MotorRawTransform(self._joint_names, device=self.motor_effort.device, dtype=self.motor_effort.dtype)
-        self.motor_supply = MotorSupplySag(device=self.motor_effort.device, dtype=self.motor_effort.dtype)
-        self.motor_terminal_voltage = self.motor_supply.baseline_v.expand_as(self.motor_pwm).clone()
+        self.current_model = MotorCurrentModel(device=self.motor_effort.device, dtype=self.motor_effort.dtype,
+                                               nm_per_pwm=cfg.nm_per_pwm)
+        self.motor_current_a = torch.zeros_like(self.motor_effort)
+        self.previous_goal_raw = torch.zeros_like(self.motor_effort)
         # PID arrays use physical motor ID order, not articulation joint order.
         self.integral_pwm = torch.zeros_like(self.motor_effort)
         self.previous_raw = torch.zeros_like(self.motor_effort)
@@ -43,7 +46,8 @@ class LinkedMotorActuator(IdealPDActuator):
         ids = slice(None) if env_ids is None else env_ids
         self.motor_effort[ids] = 0
         self.motor_pwm[ids] = 0
-        self.motor_terminal_voltage[ids] = self.motor_supply.baseline_v
+        self.motor_current_a[ids] = 0
+        self.previous_goal_raw[ids] = 0
         self.computed_effort[ids] = 0
         self.integral_pwm[ids] = 0
         self.previous_raw[ids] = 0
@@ -55,6 +59,7 @@ class LinkedMotorActuator(IdealPDActuator):
 
     def compute(self, control_action, joint_pos, joint_vel):
         physics_step = self._sim.current_time_step_index
+        current_update_mask = None
         acceleration_capture = getattr(self, '_acceleration_capture', None)
         if acceleration_capture is not None:
             acceleration_capture.record_physics_velocity(joint_vel)
@@ -73,6 +78,7 @@ class LinkedMotorActuator(IdealPDActuator):
             same_step = self._pid_last_step == physics_step
             mask = active.unsqueeze(-1)
             fresh = active & ~same_step
+            current_update_mask = fresh.unsqueeze(-1)
             self._base_integral = torch.where(fresh.unsqueeze(-1), self.integral_pwm, self._base_integral)
             self._base_previous = torch.where(fresh.unsqueeze(-1), self.previous_raw, self._base_previous)
             self._base_initialized = torch.where(fresh.unsqueeze(-1), self.pid_initialized, self._base_initialized)
@@ -100,21 +106,25 @@ class LinkedMotorActuator(IdealPDActuator):
                 self.motor_pwm = torch.where(mask, motor_pwm, self.motor_pwm)
             self._refresh_mask.zero_()
             self._refresh_pending = False
-        # The command is held for 20 ms; speed-dependent motor response is
-        # evaluated every 1 ms physical step. Invalid-raw guard is torque-free.
+        # Current magnitude is updated with the controller. The direction and
+        # the directional speed cutoff are evaluated on each physics step.
         motor_vel = joint_to_motor_velocity(joint_vel, self.thigh, self.shin)
         ids = self.raw_transform.indices
         motor_id_vel = motor_vel[:, ids]
-        powered_vel = torch.where(self.pid_guard.unsqueeze(-1), 0.0, motor_id_vel)
-        # The simulated drive applies this PWM directly, in place of servo duty feedback.
-        self.motor_terminal_voltage, effective_voltage = self.motor_supply.solve(self.motor_pwm[:, ids], powered_vel)
-        # Keep the original no-sag, standstill torque per unit duty.
-        torque_id = (1000.0 * self.cfg.nm_per_pwm / self.motor_supply.baseline_v) * effective_voltage
+        pwm_id = self.motor_pwm[:, ids]
+        guarded = self.pid_guard.unsqueeze(-1)
+        if current_update_mask is not None:
+            goal_change = torch.where(self._base_initialized, goal - self.previous_goal_raw, 0.0)
+            speed_raw_s = motor_id_vel * self.raw_transform.signs * RAW_PER_RAD
+            predicted = self.current_model.predict(self.motor_current_a, goal - measured, speed_raw_s, pwm_id, goal_change)
+            self.motor_current_a = torch.where(guarded, 0.0, torch.where(current_update_mask, predicted, self.motor_current_a))
+            self.previous_goal_raw = torch.where(current_update_mask & ~guarded, goal, self.previous_goal_raw)
+        torque_id = self.current_model.motor_effort(self.motor_current_a, pwm_id, motor_id_vel)
         torque = torch.empty_like(self.motor_pwm)
         torque[:, ids] = limit_motor_effort(
             torque_id, motor_id_vel, self.cfg.motor_torque_limit, self.cfg.motor_speed_limit
         )
-        self.motor_effort = torch.where(self.pid_guard.unsqueeze(-1), torch.zeros_like(torque), torque)
+        self.motor_effort = torch.where(guarded, 0.0, torque)
         self.applied_effort = motor_to_joint_effort(self.motor_effort, self.thigh, self.shin)
         self.computed_effort = self.applied_effort.clone()
         control_action.joint_efforts = self.applied_effort
@@ -128,8 +138,8 @@ class LinkedMotorActuatorCfg(IdealPDActuatorCfg):
     class_type: type = LinkedMotorActuator
     motor_torque_limit: float = 1.024
     motor_speed_limit: float = 4.6
-    # Nominal no-load speed at 6.8 V, retained for existing diagnostic entry points.
-    motor_free_speed: float = 6.8 / MotorSupplySag.back_emf_v_per_rad_s
+    motor_free_speed: float = MotorCurrentModel.nominal_free_speed_rad_s
+    current_model_revision: str = MODEL_REVISION
     control_decimation: int = 20
     control_period_s: float = 0.020
     kp_pwm: float = 7.0

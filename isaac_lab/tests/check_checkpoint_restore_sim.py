@@ -26,6 +26,7 @@ def checked_restore(self,state):
     current=self.capture()
     for key in ('scene','physics','objects','joint_targets','robot_previous_joint_vel'):
         equal_tree(current[key],state[key],key)
+    equal_tree(current['actuator_pid_states'], state['actuator_pid_states'], 'actuator_pid_states')
     assert current['common_step_counter']==state['common_step_counter']
     assert current['sim_step_counter']==state['sim_step_counter']
     print('CHECKPOINT_RESTORE_BUFFERS_PASS poses velocities targets physics commands episode action_history reward_sums contact_history counters',flush=True)
