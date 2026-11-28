@@ -68,6 +68,67 @@ static bool temperature_trip(const motor_feedback_set_t *f){
     return trip;
 }
 static uint32_t milliseconds(void){return (uint32_t)(xTaskGetTickCount()*portTICK_PERIOD_MS);}
+/* A compact record for each complete PID calculation, independent of detailed
+ * trace coalescing. The actuator never waits for the host or reads the bus here. */
+#define PID_OUTPUT_QUEUE_CAPACITY 4U
+static uint8_t pid_output_queue[PID_OUTPUT_QUEUE_CAPACITY][YPWM_PID_OUTPUT_LENGTH];
+static unsigned pid_output_head, pid_output_count;
+static uint32_t pid_output_cycle, pid_output_dropped;
+
+static void publish_pid_output(const control_context *s, const motor_feedback_set_t *feedback,
+                               uint32_t dt_ms, const int16_t duty[YERTLE_MOTOR_COUNT],
+                               uint32_t calculated_ms, uint32_t output_done_ms, uint8_t result)
+{
+    taskENTER_CRITICAL();
+    ++pid_output_cycle;
+    if (pid_output_count == PID_OUTPUT_QUEUE_CAPACITY) {
+        ++pid_output_dropped;
+        taskEXIT_CRITICAL();
+        return;
+    }
+
+    const unsigned tail = (pid_output_head + pid_output_count) % PID_OUTPUT_QUEUE_CAPACITY;
+    uint8_t *b = pid_output_queue[tail];
+    b[0] = YPWM_PID_OUTPUT_EVENT;
+    b[1] = YPWM_PID_OUTPUT_SCHEMA;
+    b[2] = result;
+    b[3] = 0U;
+    ypwm_put32(b + 4, pid_output_cycle);
+    ypwm_put32(b + 8, feedback->sequence);
+    ypwm_put32(b + 12, feedback->uptime_ms);
+    ypwm_put16(b + 16, (uint16_t)s->position_target.targets.sequence);
+    ypwm_put16(b + 18, s->mask);
+    ypwm_put32(b + 20, dt_ms);
+    ypwm_put32(b + 24, calculated_ms);
+    ypwm_put32(b + 28, output_done_ms);
+    for (unsigned i = 0; i < YERTLE_MOTOR_COUNT; ++i) {
+        ypwm_put16(b + YPWM_PID_OUTPUT_DUTY_OFFSET + 2U * i, (uint16_t)duty[i]);
+    }
+    ++pid_output_count;
+    taskEXIT_CRITICAL();
+}
+
+bool pwm_control_take_pid_output(uint8_t b[YPWM_PID_OUTPUT_LENGTH])
+{
+    taskENTER_CRITICAL();
+    const bool available = pid_output_count != 0U;
+    if (available) {
+        memcpy(b, pid_output_queue[pid_output_head], YPWM_PID_OUTPUT_LENGTH);
+        ypwm_put32(b + 32, pid_output_dropped);
+        pid_output_head = (pid_output_head + 1U) % PID_OUTPUT_QUEUE_CAPACITY;
+        --pid_output_count;
+    }
+    taskEXIT_CRITICAL();
+    return available;
+}
+
+void pwm_control_pid_output_tx_failed(void)
+{
+    taskENTER_CRITICAL();
+    ++pid_output_dropped;
+    taskEXIT_CRITICAL();
+}
+
 /* Two bounded snapshots: actuator publishes latest, host drains a frozen set.
  * No allocation, motor queries, queue wait or host UART from the actuator.
  * Slow host consumes newest pending set; counted coalescing cannot stop PID. */
@@ -127,6 +188,8 @@ void motor_control_init(void){
     memset(axes,0,sizeof axes);last_sample=last_feedback_ms=0;tx_failures=0U;
     thermal_sequence=0;memset(hot_samples,0,sizeof hot_samples);
     memset(&returning,0,sizeof returning);stop_detail_pending=false;stop_detail_ms=0;
+    pid_output_head = pid_output_count = 0U;
+    pid_output_cycle = pid_output_dropped = 0U;
     trace_pending=trace_draining=false;trace_chunk=0;
     trace_published=trace_coalesced=trace_completed=trace_tx_failed=trace_stats_ms=0;
     taskENTER_CRITICAL();
@@ -223,6 +286,10 @@ void motor_control_stop(uint8_t reason)
 
 void motor_control_connection_reset(void)
 {
+    taskENTER_CRITICAL();
+    pid_output_dropped += pid_output_count;
+    pid_output_head = pid_output_count = 0U;
+    taskEXIT_CRITICAL();
     const control_context s = snapshot();
     if (s.phase == MOTOR_CONTROL_REGISTER_WRITE) {
         (void)motor_control_set_register_write(false);
@@ -655,7 +722,10 @@ static void service_pid(const control_context *s, const motor_feedback_set_t *fe
 
     last_sample = feedback->sequence;
     last_feedback_ms = feedback->uptime_ms;
+    const uint32_t calculated_ms = milliseconds();
     const uint8_t result = send_drive_output(s, duty);
+    const uint32_t output_done_ms = milliseconds();
+    publish_pid_output(s, feedback, dt_ms, duty, calculated_ms, output_done_ms, result);
     record_drive_result(result);
     if (result != YPWM_OK) return;
 

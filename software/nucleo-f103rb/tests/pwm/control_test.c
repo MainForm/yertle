@@ -302,6 +302,47 @@ static void pid_trace_tests(void){
  for(unsigned pair=0;pair<6;++pair){assert(pwm_control_pid_detail(b));pwm_control_pid_detail_result(true);}
  advance();write_ok=false;motor_control_service();assert(!pwm_control_pid_detail(b)); /* no fake sent result */
 }
+static void pid_output_tests(void)
+{
+    uint8_t b[YPWM_PID_OUTPUT_LENGTH];
+    reset();
+    assert(!pwm_control_take_pid_output(b));
+    ready(YPWM_ALL_MASK);
+    assert(pwm_control_take_pid_output(b));
+    assert(b[0] == YPWM_PID_OUTPUT_EVENT && b[1] == 1U && b[2] == YPWM_OK);
+    assert(ypwm_u32(b + 4) == 1U && ypwm_u32(b + 8) == feedback.sequence);
+    assert(ypwm_u32(b + 12) == feedback.uptime_ms && ypwm_u16(b + 18) == YPWM_ALL_MASK);
+    assert(ypwm_u32(b + 20) == 20U && ypwm_u32(b + 24) == tick && ypwm_u32(b + 28) == tick);
+    for (unsigned i = 0; i < 12; ++i)
+        assert((int16_t)ypwm_u16(b + YPWM_PID_OUTPUT_DUTY_OFFSET + 2U * i) == sent[i]);
+    motor_control_service(); /* same feedback sample */
+    assert(!pwm_control_take_pid_output(b));
+
+    motor_target_set_t target = goals(YPWM_ALL_MASK);
+    target.sequence = 42U;
+    assert(motor_control_submit_targets(&target));
+    write_ok = false;
+    advance();
+    motor_control_service();
+    assert(pwm_control_take_pid_output(b));
+    assert(b[2] == YPWM_MODE_FAILED && ypwm_u16(b + 16) == 42U);
+    assert((int16_t)ypwm_u16(b + YPWM_PID_OUTPUT_DUTY_OFFSET) < 0);
+    pwm_control_pid_output_tx_failed();
+    write_ok = true;
+    for (unsigned i = 0; i < 5; ++i) { advance(); motor_control_service(); }
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(pwm_control_take_pid_output(b));
+        assert(ypwm_u32(b + 4) == 3U + i && ypwm_u32(b + 32) == 2U);
+    }
+    assert(!pwm_control_take_pid_output(b));
+    advance();
+    motor_control_service();
+    assert(pwm_control_take_pid_output(b) && ypwm_u32(b + 4) == 8U);
+    advance();
+    motor_control_service();
+    motor_control_connection_reset();
+    assert(!pwm_control_take_pid_output(b));
+}
 static void return_first_tests(void){
  /* Simulate physical encoder progress, not only a goal/reference update. */
  reset();ready(YPWM_ALL_MASK);feedback.motor[0].position=2100;advance();motor_control_service();
@@ -453,7 +494,7 @@ int main(void){
  register_write_safe_stop_tests();common_position_lifecycle_test();uint8_t b[YPWM_STATUS_LENGTH];
  removed_time_limits_and_retained_target_ttl();
  speed_acc_do_not_shape_pwm();
- return_first_tests();motor_polarity_service_tests();pid_trace_tests();calibrated_pid_tests();uniform_mode_tests();direct_pwm_tests();
+ return_first_tests();motor_polarity_service_tests();pid_trace_tests();pid_output_tests();calibrated_pid_tests();uniform_mode_tests();direct_pwm_tests();
  reset();ready(8);assert(sent[3]<0&&sent[0]==0);unsigned writes=write_count;tick+=10;motor_control_service(); assert(write_count==writes); /* duplicate sample */
  advance();motor_control_service();assert(sent[3]<0); /* updated sample */
  tick+=500;motor_control_service();stopped(YPWM_REASON_TTL);

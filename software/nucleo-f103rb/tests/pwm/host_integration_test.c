@@ -9,7 +9,7 @@ static void seed_calibration(void){calibration_memory_reset();calibration_cache_
 #include "../../firmware/src/host_protocol.c"
 static TickType_t tick=100;static unsigned critical,on_count,native_writes;
 static int16_t duty[12];static motor_target_set_t native_target;static uint16_t torque_mask;static uint8_t last_result,last_error;
-static unsigned detail_frames,stats_frames;static bool boot_off_ok=true;
+static unsigned detail_frames,stats_frames,pid_output_frames;static bool boot_off_ok=true;
 static uint8_t last_mode_status[YPWM_STATUS_LENGTH];
 static uint8_t imu_tx_valid, imu_tx_status, imu_tx_length;
 static uint32_t imu_tx_failure_sequence;
@@ -24,6 +24,11 @@ void vTaskDelayUntil(TickType_t *p,TickType_t t){tick=*p+t;*p=tick;}
 bool host_uart_write_bytes(const uint8_t *data,size_t n){uint8_t raw[YERTLE_PROTOCOL_MAX_RAW],type=0;uint16_t seq=0;size_t length=0;
  assert(cobs_decode(data+1,n-2,raw,&length)&&validate_frame(raw,length,&type,&seq));
  ++tx_order;
+ if(type==MESSAGE_EVENT&&raw[7]==YPWM_PID_OUTPUT_EVENT){
+  assert(raw[5]==YPWM_PID_OUTPUT_LENGTH && raw[9]==YPWM_OK);
+  assert((int16_t)ypwm_u16(raw+7+YPWM_PID_OUTPUT_DUTY_OFFSET)==duty[0]);
+  ++pid_output_frames;
+ }
  if(type==MESSAGE_EVENT&&raw[7]==7){assert(raw[5]==64);++detail_frames;}
  if(type==MESSAGE_EVENT&&raw[7]==8){assert(raw[5]==28);++stats_frames;}
  if(type==MESSAGE_EVENT&&raw[7]==YPWM_EVENT_CODE){assert(raw[5]==YPWM_STATUS_LENGTH);memcpy(last_mode_status,raw+7,sizeof last_mode_status);}
@@ -212,8 +217,15 @@ int main(void)
     receive(&c,MESSAGE_SET_JOINT_TARGETS,targets,60);assert(last_result==MESSAGE_ACK);motor_control_service();
     assert(duty[0]!=200); /* existing position->PID route resumes */
     /* Host pressure delays diagnostics; never pop a partial set before ACKs. */
-    unsigned before_detail=detail_frames;c.result_count=1;service_pid_detail(&c);assert(detail_frames==before_detail);c.result_count=0;
-    c.host_connected=false;service_pid_detail(&c);assert(detail_frames==before_detail);c.host_connected=true;
+    const unsigned before_detail=detail_frames,before_output=pid_output_frames;
+    c.result_count=1;service_pid_detail(&c);
+    assert(detail_frames==before_detail && pid_output_frames==before_output);
+    c.result_count=0;
+    c.host_connected=false;service_pid_detail(&c);
+    assert(detail_frames==before_detail && pid_output_frames==before_output);
+    c.host_connected=true;
+    service_pid_detail(&c);
+    assert(pid_output_frames==before_output+1 && detail_frames==before_detail);
     for(unsigned pair=0;pair<6;++pair){service_pid_detail(&c);assert(detail_frames==before_detail+pair+1);}
     /* Continuous diagnostics still emit 1Hz producer/loss counters. */
     tick+=1000;service_pid_detail(&c);assert(stats_frames>0);

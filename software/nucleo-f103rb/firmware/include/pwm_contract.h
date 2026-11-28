@@ -26,6 +26,14 @@
  * completed,TXfailures,last_sensor_sequence u32 LE. These are software
  * commands, not measured motor torque/current/PWM. No extra traffic length. */
 #define YPWM_PID_DETAIL_EVENT 7U
+/* EVENT10/v1: result u8, reserved u8, cycle/sample/sensor_ms u32,
+ * target_sequence/motor_mask u16, dt/calculated_ms/output_done_ms/dropped u32,
+ * then 12 signed, post-polarity PWM values in motor ID order (i16 LE).
+ * Result is the drive attempt status, not a servo readback. */
+#define YPWM_PID_OUTPUT_EVENT 10U
+#define YPWM_PID_OUTPUT_SCHEMA 1U
+#define YPWM_PID_OUTPUT_LENGTH 60U
+#define YPWM_PID_OUTPUT_DUTY_OFFSET 36U
 #define YPWM_PID_STATS_EVENT 8U
 #define YPWM_PID_DETAIL_SCHEMA 2U
 #define YPWM_PID_DETAIL_LENGTH 64U

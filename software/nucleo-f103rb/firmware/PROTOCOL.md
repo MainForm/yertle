@@ -516,3 +516,37 @@ continues to contain original encoder readings; PC applies its own one-time
 snapshot normalization. Mode0 and direct PWM are unchanged. A missing offset
 blocks PWM PID arming and produces stop reason15 CALIBRATION if a PID cycle
 is attempted. Use the matching PC CLI to prevent mixed-reference startup.
+
+### F103 calculated PID output (EVENT 10)
+
+On a connected link in F103 position-PID PWM control, a 60-byte EVENT 10
+payload records each complete 12-axis calculation, including a failed drive
+attempt. Position-mode commands, direct PWM and safe return do not generate
+these PID records. All integers are little-endian.
+
+| Offset | Field |
+|---:|---|
+| 0 | Event code 10 (u8) |
+| 1 | Schema 1 (u8) |
+| 2 | Drive result (u8, YPWM status, 0 is success) |
+| 3 | Reserved 0 (u8) |
+| 4 | PID cycle counter since boot (u32) |
+| 8 | Input motor sensor sample sequence (u32) |
+| 12 | Input motor snapshot MCU uptime (u32, ms) |
+| 16 | Host position target sequence (u16) |
+| 18 | Motor mask (u16, bit 0 = ID 1) |
+| 20 | PID interval (u32, ms) |
+| 24 | Calculation-complete MCU uptime (u32, ms) |
+| 28 | Drive attempt finished MCU uptime (u32, ms) |
+| 32 | Cumulative firmware record drops (u32) |
+| 36 | Signed PWM after polarity, 12 i16 values in ID order |
+
+PWM is the calculated command per 1000 duty units. The drive result reports
+the F103 output attempt, not what individual servos applied. The CLI logs this
+as `f103_pid_output` separately from `tick.motors[].load`. Sequence and MCU
+times identify the PID input and output without matching by host receive time.
+
+The actuator publishes to a four-record FIFO without waiting. The host task
+sends one compact record before optional six-part PID detail. Queue overflow,
+disconnect discards and host UART send failures count toward the firmware
+drop counter. Use the cycle counter to detect gaps in received records.
