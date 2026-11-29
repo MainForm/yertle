@@ -66,3 +66,37 @@ def estimated_leg_current_excess(env, amp_per_nm: float, threshold_a: float = 3.
         raise ValueError('scale_a must be finite and positive')
     currents = estimated_leg_current_sums(env, amp_per_nm, asset_cfg)
     return torch.square(torch.clamp_min(currents - threshold_a, 0.0) / scale_a).sum(dim=-1)
+
+
+def model_leg_current_sums(env, asset_cfg=SceneEntityCfg('robot')):
+    """Sum the explicit drive's predicted motor currents per leg [A].
+
+    motor_current_a is in motor-ID order: rf, lf, rb, lb, three motors each.
+    Return the same lf, rf, lb, rb order as estimated_leg_current_sums.
+    """
+    actuator = env.scene[asset_cfg.name].actuators['legs']
+    current = actuator.motor_current_a
+    if current.ndim != 2 or current.shape[1] != 12:
+        raise ValueError('Explicit motor currents must have shape (num_envs, 12)')
+    grouped = current.reshape(-1, 4, 3).sum(dim=-1)
+    return grouped[:, [1, 0, 3, 2]]
+
+
+def model_low_total_current_reward(env, threshold_a=7.0, asset_cfg=SceneEntityCfg('robot')):
+    if not math.isfinite(threshold_a) or threshold_a <= 0:
+        raise ValueError('threshold_a must be finite and positive')
+    total = model_leg_current_sums(env, asset_cfg).sum(dim=-1)
+    return torch.clamp(1.0 - total / threshold_a, min=0.0, max=1.0)
+
+
+def model_total_current_excess(env, threshold_a=8.0, scale_a=1.0, asset_cfg=SceneEntityCfg('robot')):
+    if not math.isfinite(threshold_a) or threshold_a < 0 or not math.isfinite(scale_a) or scale_a <= 0:
+        raise ValueError('Invalid current threshold or scale')
+    total = model_leg_current_sums(env, asset_cfg).sum(dim=-1)
+    return torch.square(torch.clamp_min(total - threshold_a, 0.0) / scale_a)
+
+
+def model_leg_current_excess(env, threshold_a=3.0, scale_a=1.0, asset_cfg=SceneEntityCfg('robot')):
+    if not math.isfinite(threshold_a) or threshold_a < 0 or not math.isfinite(scale_a) or scale_a <= 0:
+        raise ValueError('Invalid current threshold or scale')
+    return torch.square(torch.clamp_min(model_leg_current_sums(env, asset_cfg) - threshold_a, 0.0) / scale_a).sum(dim=-1)

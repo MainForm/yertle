@@ -63,3 +63,12 @@ def configure_motor_space_rewards(cfg):
     rewards.joint_velocity_excess.params['asset_cfg'] = SceneEntityCfg('robot')
     rewards.energy.func = motor_energy_l1
     rewards.energy.params = {'asset_cfg': SceneEntityCfg('robot')}
+    from .estimated_current_reward import model_low_total_current_reward, model_total_current_excess, model_leg_current_excess
+    for name, func in (
+        ('estimated_low_total_current_reward', model_low_total_current_reward),
+        ('estimated_total_current_excess', model_total_current_excess),
+        ('estimated_leg_current_excess', model_leg_current_excess),
+    ):
+        term = getattr(rewards, name)
+        term.func = func
+        term.params.pop('amp_per_nm', None)

@@ -18,6 +18,16 @@ with patch.dict(sys.modules, {'isaaclab.managers': managers}):
 
 
 class EstimatedCurrentTests(unittest.TestCase):
+    def test_explicit_model_currents_and_thresholds(self):
+        current = torch.tensor([[1., 2., 1., 1., 1., 1., 0., 0., 0., 2., 2., 2.],
+                                [0.] * 12], dtype=torch.float64)
+        env = NS(scene={'robot': NS(actuators={'legs': NS(motor_current_a=current)})})
+        torch.testing.assert_close(mod.model_leg_current_sums(env),
+                                   torch.tensor([[3., 4., 6., 0.], [0., 0., 0., 0.]], dtype=torch.float64))
+        torch.testing.assert_close(mod.model_total_current_excess(env), torch.tensor([25., 0.], dtype=torch.float64))
+        torch.testing.assert_close(mod.model_leg_current_excess(env), torch.tensor([10., 0.], dtype=torch.float64))
+        torch.testing.assert_close(mod.model_low_total_current_reward(env), torch.tensor([0., 1.], dtype=torch.float64))
+
     def make_env(self, values):
         names = [f'{leg}_{kind}' for leg in mod.LEGS for kind in ('shoulder', 'thigh', 'shin')]
         return NS(scene={'robot': NS(joint_names=names, data=NS(applied_torque=torch.tensor(values, dtype=torch.float64)))})
