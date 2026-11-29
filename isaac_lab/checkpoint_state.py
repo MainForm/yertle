@@ -10,7 +10,7 @@ import torch
 SCHEMA = 1
 EPHEMERAL = {'extras', '_yertle_sole_vertex_mask'}
 ACTUATOR_STATE_FIELDS = ('integral_pwm', 'previous_raw', 'pid_initialized', 'pid_guard',
-                         'motor_pwm', 'motor_current_a', 'previous_goal_raw')
+                         'motor_pwm', 'motor_current_a', 'previous_goal_raw', 'current_history')
 
 
 def cpu_tree(value):

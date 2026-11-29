@@ -28,6 +28,7 @@ configure_linked_motor_actuator(cfg)
 env = gym.make('Isaac-Velocity-Flat-Yertle-v0', cfg=cfg)
 env.reset()
 drive = env.unwrapped.scene['robot'].actuators['legs']
+assert drive._gait_schedule is not None
 calls = []
 prediction_steps = []
 original = drive.compute
@@ -50,7 +51,7 @@ def record(*values, **kwargs):
     result = original(*values, **kwargs)
     changed = bool(torch.any(drive.motor_pwm != previous))
     current = drive.motor_current_a
-    assert bool(torch.isfinite(current).all() and (current >= 0).all() and (current <= 1.5).all())
+    assert bool(torch.isfinite(current).all() and (current >= 0).all() and (current <= drive.current_model.output_limit_a).all())
     calls.append((index, pending, changed, bool(torch.any(current != previous_current))))
     return result
 drive.compute = record

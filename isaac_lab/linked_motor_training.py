@@ -1,4 +1,6 @@
-"""Explicit F103-style raw-position PID and approximate PWM-to-torque drive."""
+"""Explicit F103-style raw-position PID and fitted current-to-torque drive."""
+from weakref import ref
+
 import torch
 from isaaclab.actuators import IdealPDActuator, IdealPDActuatorCfg
 from isaaclab.sim import SimulationContext
@@ -22,8 +24,11 @@ class LinkedMotorActuator(IdealPDActuator):
         self.motor_pwm = torch.zeros_like(self.motor_effort)
         self.raw_transform = MotorRawTransform(self._joint_names, device=self.motor_effort.device, dtype=self.motor_effort.dtype)
         self.current_model = MotorCurrentModel(device=self.motor_effort.device, dtype=self.motor_effort.dtype,
-                                               nm_per_pwm=cfg.nm_per_pwm)
+                                               control_period_s=cfg.control_period_s)
         self.motor_current_a = torch.zeros_like(self.motor_effort)
+        self.current_history = self.current_model.new_history(self.motor_current_a)
+        self._gait_schedule = None
+        self._initial_motor_phase = self.motor_effort.new_tensor((.5, .5, .5, 0., 0., 0., 0., 0., 0., .5, .5, .5))
         self.previous_goal_raw = torch.zeros_like(self.motor_effort)
         # PID arrays use physical motor ID order, not articulation joint order.
         self.integral_pwm = torch.zeros_like(self.motor_effort)
@@ -47,6 +52,8 @@ class LinkedMotorActuator(IdealPDActuator):
         self.motor_effort[ids] = 0
         self.motor_pwm[ids] = 0
         self.motor_current_a[ids] = 0
+        for name, value in self.current_history.items():
+            value[ids] = torch.inf if name == "age_ms" else 0
         self.previous_goal_raw[ids] = 0
         self.computed_effort[ids] = 0
         self.integral_pwm[ids] = 0
@@ -79,6 +86,10 @@ class LinkedMotorActuator(IdealPDActuator):
             mask = active.unsqueeze(-1)
             fresh = active & ~same_step
             current_update_mask = fresh.unsqueeze(-1)
+            elapsed_steps = torch.where(self._pid_last_step < 0, self.cfg.control_decimation,
+                                        physics_step - self._pid_last_step)
+            elapsed_ms = elapsed_steps.unsqueeze(-1).to(goal.dtype) * (
+                self.cfg.control_period_s * 1000 / self.cfg.control_decimation)
             self._base_integral = torch.where(fresh.unsqueeze(-1), self.integral_pwm, self._base_integral)
             self._base_previous = torch.where(fresh.unsqueeze(-1), self.previous_raw, self._base_previous)
             self._base_initialized = torch.where(fresh.unsqueeze(-1), self.pid_initialized, self._base_initialized)
@@ -96,6 +107,7 @@ class LinkedMotorActuator(IdealPDActuator):
             self._pid_last_step = torch.where(active, torch.full_like(self._pid_last_step, physics_step), self._pid_last_step)
             # F103 polarity is -1 for all motors. Undo that polarity into the
             # calibrated joint-coordinate direction; its sign mapping is unchanged.
+            applied_pwm = self.motor_pwm[:, self.raw_transform.indices]
             motor_pwm = torch.zeros_like(self.motor_pwm)
             motor_pwm[:, self.raw_transform.indices] = pwm * self.raw_transform.signs
             motor_pwm = torch.where(guarded.unsqueeze(-1), torch.zeros_like(motor_pwm), motor_pwm)
@@ -116,7 +128,18 @@ class LinkedMotorActuator(IdealPDActuator):
         if current_update_mask is not None:
             goal_change = torch.where(self._base_initialized, goal - self.previous_goal_raw, 0.0)
             speed_raw_s = motor_id_vel * self.raw_transform.signs * RAW_PER_RAD
-            predicted = self.current_model.predict(self.motor_current_a, goal - measured, speed_raw_s, pwm_id, goal_change)
+            if self._gait_schedule is None:
+                # The articulation can be initialized before environment startup.
+                leg_phase = self._initial_motor_phase.expand_as(goal)
+                duty = 0.5
+            else:
+                leg_phase, duty = self._gait_schedule()
+            predicted = self.current_model.predict(
+                self.current_history, position=measured, error=goal - measured, speed=speed_raw_s,
+                pwm=pwm, goal_change=goal_change, applied_pwm=applied_pwm, previous_integral=self._base_integral,
+                elapsed_ms=elapsed_ms, leg_phase=leg_phase, duty_factor=duty,
+                previous_a=self.motor_current_a, update=current_update_mask & ~guarded,
+            )
             self.motor_current_a = torch.where(guarded, 0.0, torch.where(current_update_mask, predicted, self.motor_current_a))
             self.previous_goal_raw = torch.where(current_update_mask & ~guarded, goal, self.previous_goal_raw)
         torque_id = self.current_model.motor_effort(self.motor_current_a, pwm_id, motor_id_vel)
@@ -147,7 +170,16 @@ class LinkedMotorActuatorCfg(IdealPDActuatorCfg):
     kd_pwm: float = 0.13
     integral_limit_pwm: float = 100.0
     duty_limit_pwm: float = 1000.0
-    nm_per_pwm: float = 1.024 / 800.0
+
+
+def _bind_current_model_gait(env, env_ids):
+    from .phase_generator import trot_motor_schedule
+
+    # Avoid keeping the environment alive through its own actuator.
+    env_ref = ref(env)
+    actuator = env.scene['robot'].actuators['legs']
+    offsets = actuator._initial_motor_phase
+    actuator._gait_schedule = lambda: trot_motor_schedule(env_ref(), offsets)
 
 
 def configure_linked_motor_actuator(env_cfg):
@@ -164,5 +196,7 @@ def configure_linked_motor_actuator(env_cfg):
         stiffness=0.0, damping=0.0, effort_limit_sim=1.0e9, velocity_limit_sim=1.0e9,
         motor_torque_limit=1.024, motor_speed_limit=4.6, control_decimation=20,
     )
+    from isaaclab.managers import EventTermCfg
+    env_cfg.events.linked_motor_gait_clock = EventTermCfg(func=_bind_current_model_gait, mode='startup')
     from .motor_space_rewards import configure_motor_space_rewards
     configure_motor_space_rewards(env_cfg)

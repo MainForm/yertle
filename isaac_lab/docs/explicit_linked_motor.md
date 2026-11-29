@@ -24,15 +24,19 @@ with the joint-level `--effort-limit-sim` or `--velocity-limit-sim` options.
   individually reset environment clears its own I state and is refreshed on
   the next physics write without advancing other environments' clocks. I,
   previous measured position, previous command, held PWM and current,
-  initialization and invalid-position guard are included in environment checkpoints.
-- The six-term per-motor current model uses previous predicted current
-  (capped at 0.35 A and uncapped), signed target error (±65 raw), signed
-  motor speed (±3,000 raw/s for every motor), PWM magnitude, and signed
-  target change (±30 raw). It starts with zero current and clips the prediction
-  to 0–1.5 A. Each motor uses its own fitted coefficients. They are stored in
-  `configs/motor_current_six_terms.json` in physical motor ID order.
-- Torque magnitude is predicted current times the existing nominal drive
-  scale converted to Nm/A. Direction follows the sign of commanded PWM
+  current-model history, initialization and invalid-position guard are included in checkpoints.
+- The 42-term current model uses raw target error, motor speed (±3,000 raw/s),
+  PID PWM, position travel, scheduled trot phase, load shared across motors,
+  and previous predicted current. The 41 fitted coefficients per motor are stored in
+  `configs/motor_current_42_terms.json` in physical motor ID order. This is the
+  mean-error fit from the recorded F103 PID partial-strength endpoint sweep
+  (report entry `winners.mean`). The 42nd term is an additive exponential correction
+  whose strength depends on PWM, error, and measured travel. Simulated history
+  starts at zero predicted current, is sampled on PID ticks, and forecasts are
+  bounded to 0–4 A.
+- Torque magnitude is predicted current in amperes times 0.765 N·m/A, the
+  rated output torque per ampere from the STS3215-C001 product specification.
+  Direction follows the sign of commanded PWM
   minus the nominal speed-dependent opposing term. This conversion is an
   approximation because the model was fitted to servo feedback current.
   Joint-level effort and velocity bounds are made nonbinding for this
@@ -61,6 +65,6 @@ new physics as an experiment, but their behavior may differ. If starting from
 an implicit checkpoint, intentionally reset incompatible environment state
 with `--resume-env-state off`; fresh runs need no checkpoint. Checkpoints from
 the same explicit configuration can use the normal environment-state resume.
-When continuing from an explicit checkpoint trained with the voltage model,
-use `--resume-env-state off` to load the policy and reset the environment.
+When continuing from an explicit checkpoint trained with a previous current
+or voltage model, use `--resume-env-state off` to load the policy and reset the environment.
 PhysX's internal solver state is not exactly restored by that mechanism.

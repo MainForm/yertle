@@ -24,18 +24,33 @@ def _mode_ids(env, command_name: str) -> torch.Tensor:
     return torch.ones(env.num_envs, dtype=torch.long, device=command.device)
 
 
+def _trot_clock_config(env):
+    cfg = getattr(env, 'cfg', None)
+    frequency = getattr(cfg, 'trot_frequency_hz', _TROT_FREQUENCY_HZ)
+    duty = getattr(cfg, 'trot_duty_factor', _TROT_DUTY_FACTOR)
+    if not math.isfinite(duty) or not 0.5 <= duty < 1.0:
+        raise ValueError('Trot duty factor must be finite and within [0.5, 1.0)')
+    return frequency, duty
+
+
+def _trot_clock(env, frequency):
+    return torch.remainder(env.episode_length_buf.to(torch.float32) * env.step_dt * frequency, 1.0)
+
+
+def trot_motor_schedule(env, motor_phase_offsets):
+    """Return planned leg phases in physical motor ID order for the actuator."""
+    frequency, duty = _trot_clock_config(env)
+    return torch.remainder(_trot_clock(env, frequency)[:, None] + motor_phase_offsets, 1.0), duty
+
+
 def _gait_state(env, command_name: str):
     mode = _mode_ids(env, command_name)
     device = mode.device
-    frequency_hz = getattr(getattr(env, 'cfg', None), 'trot_frequency_hz', _TROT_FREQUENCY_HZ)
+    frequency_hz, duty_factor = _trot_clock_config(env)
     frequencies = torch.full((env.num_envs,), frequency_hz, device=device)
-    duty_factor = getattr(getattr(env, 'cfg', None), 'trot_duty_factor', _TROT_DUTY_FACTOR)
-    if not math.isfinite(duty_factor) or not 0.5 <= duty_factor < 1.0:
-        raise ValueError('Trot duty factor must be finite and within [0.5, 1.0)')
     duties = torch.full((env.num_envs,), duty_factor, device=device)
     offsets = torch.tensor(_TROT_PHASE_OFFSETS, device=device, dtype=torch.float32).repeat(env.num_envs, 1)
-    phase = torch.remainder(env.episode_length_buf.to(torch.float32) * env.step_dt * frequencies, 1.0)
-    return phase, mode, frequencies, duties, offsets
+    return _trot_clock(env, frequencies), mode, frequencies, duties, offsets
 
 
 def _moving(env, command_name: str) -> torch.Tensor:
