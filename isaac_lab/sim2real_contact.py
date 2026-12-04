@@ -34,7 +34,7 @@ def verify_ground_material(env):
           f"stiffness_N_m={actual[4]} damping_N_s_m={actual[5]}", flush=True)
 
 
-def set_foot_material(env, env_ids, static_friction, dynamic_friction):
+def set_foot_material(env, env_ids, static_friction, dynamic_friction, base_friction=None):
     robot = env.scene["robot"]
     view = robot.root_physx_view
     props = view.get_material_properties()
@@ -45,6 +45,7 @@ def set_foot_material(env, env_ids, static_friction, dynamic_friction):
         raise RuntimeError("Unexpected PhysX material link ordering")
     target = props.new_tensor((static_friction, dynamic_friction, 0.0))
     foot_shapes = []
+    base_shapes = None
     offset = 0
     for path, name in zip(paths, robot.body_names, strict=True):
         count = robot._physics_sim_view.create_rigid_body_view(path).max_shapes
@@ -52,15 +53,23 @@ def set_foot_material(env, env_ids, static_friction, dynamic_friction):
             if count == 0:
                 raise RuntimeError(f"Missing foot collider on {name}")
             foot_shapes.append(slice(offset, offset + count))
+        if name == "base_link" and count:
+            base_shapes = slice(offset, offset + count)
         offset += count
     if offset != view.max_shapes or len(foot_shapes) != len(FOOT_NAMES):
         raise RuntimeError("Unexpected Yertle collider layout")
     for shapes in foot_shapes:
         props[ids, shapes] = target
+    if base_friction is not None:
+        if base_shapes is None:
+            raise RuntimeError("Missing collider on base_link")
+        props[ids, base_shapes] = props.new_tensor((*base_friction, 0.0))
     view.set_material_properties(props, ids)
     actual = view.get_material_properties()
     for shapes in foot_shapes:
         torch.testing.assert_close(actual[ids, shapes], props[ids, shapes])
+    if base_friction is not None:
+        torch.testing.assert_close(actual[ids, base_shapes], props[ids, base_shapes])
     print(f"SIM2REAL_FOOT_MATERIAL static={static_friction} dynamic={dynamic_friction} restitution=0.0", flush=True)
     verify_ground_material(env)
 
@@ -115,19 +124,28 @@ class TiltDrivenCenterOfMass(ManagerTermBase):
         self._apply(torch.zeros_like(offsets), env_ids)
 
 
-def configure_sim2real_contact(env_cfg):
+def configure_sim2real_contact(env_cfg, *, tuned=False):
     terrain = env_cfg.scene.terrain
     terrain.physics_material = terrain.physics_material.replace(
         static_friction=1.0, dynamic_friction=1.0, friction_combine_mode="multiply", restitution=0.0,
         restitution_combine_mode="multiply", compliant_contact_stiffness=GROUND_STIFFNESS,
         compliant_contact_damping=GROUND_DAMPING,
     )
-    # This startup event follows the inherited material randomization and
-    # overwrites only the four foot links.
+    # These startup overrides follow the inherited material randomization.
+    material = {"static_friction": 0.40, "dynamic_friction": 0.35}
+    if tuned:
+        material.update(static_friction=0.675, dynamic_friction=0.575, base_friction=(0.80, 0.60))
+        from .motor_passive_resistance import bind_passive_resistance
+
+        env_cfg.events.sim2real_motor_resistance = EventTermCfg(
+            func=bind_passive_resistance,
+            mode="startup",
+            params={"dry_friction_nm": 0.032, "viscous_nm_s_rad": 0.050},
+        )
     env_cfg.events.sim2real_foot_material = EventTermCfg(
         func=set_foot_material,
         mode="startup",
-        params={"static_friction": 0.40, "dynamic_friction": 0.35},
+        params=material,
     )
     control_dt = env_cfg.sim.dt * env_cfg.decimation
     env_cfg.events.sim2real_center_of_mass = EventTermCfg(

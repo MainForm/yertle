@@ -46,6 +46,7 @@ class LinkedMotorActuator(IdealPDActuator):
         if self._sim is None:
             raise RuntimeError('Linked motor actuator requires a simulation context')
         self._clock_origin = None
+        self._passive_resistance = None
 
     def reset(self, env_ids):
         ids = slice(None) if env_ids is None else env_ids
@@ -151,6 +152,10 @@ class LinkedMotorActuator(IdealPDActuator):
         self.applied_effort = motor_to_joint_effort(self.motor_effort, self.thigh, self.shin)
         self.computed_effort = self.applied_effort.clone()
         control_action.joint_efforts = self.applied_effort
+        if self._passive_resistance is not None:
+            # Forward net torque to PhysX while the motor-effort rewards
+            # continue to see only the active drive effort.
+            control_action.joint_efforts = self._passive_resistance(self.applied_effort, motor_id_vel, guarded)
         control_action.joint_positions = None
         control_action.joint_velocities = None
         return control_action

@@ -64,6 +64,7 @@ class LinkedMotorHoldTests(unittest.TestCase):
         self.drive._refresh_pending = True
         self.drive._sim = types.SimpleNamespace(current_time_step_index=0)
         self.drive._clock_origin = None
+        self.drive._passive_resistance = None
 
     def step(self, goal, speed=0.0):
         action = types.SimpleNamespace(joint_positions=torch.full((2, 12), goal),
@@ -78,6 +79,19 @@ class LinkedMotorHoldTests(unittest.TestCase):
         for _ in range(19):
             torch.testing.assert_close(self.step(0.04), first)
         self.assertFalse(torch.equal(self.step(0.04), first))
+
+    def test_passive_effort_is_sent_to_physics_without_changing_motor_effort(self):
+        self.drive._passive_resistance = lambda effort, velocity, guarded: effort - 0.02 * velocity
+        action = types.SimpleNamespace(joint_positions=torch.full((2, 12), 0.02),
+                                       joint_velocities=None, joint_efforts=None)
+        velocity = torch.ones(2, 12)
+        self.drive.compute(action, torch.zeros_like(velocity), velocity)
+        motor_velocity = velocity.clone()
+        motor_velocity[:, self.drive.shin] *= 2
+        torch.testing.assert_close(
+            action.joint_efforts,
+            self.drive.applied_effort - 0.02 * motor_velocity[:, self.drive.raw_transform.indices],
+        )
 
     def test_first_step_predicts_current_then_converts_it_to_torque(self):
         with patch.object(self.drive.current_model, "predict", wraps=self.drive.current_model.predict) as predict:

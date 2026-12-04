@@ -49,6 +49,8 @@ parser.add_argument("--velocity-limit-sim", type=float, default=None, help="Over
 parser.add_argument("--effort-limit-sim", type=float, default=None, help="Override PhysX actuator effort limit (N.m).")
 parser.add_argument('--explicit-linked-motor', action='store_true', help='Use linked motor PID and direct current model at 20ms, 1ms physics, solver 64, and motor-space penalties (flat task).')
 parser.add_argument('--sim2real-contact', action='store_true', help='Use the calibrated flat-task foot contact profile.')
+parser.add_argument('--sim2real-tuned-mechanics', action='store_true',
+                    help='Use the December replay motor resistance and contact profile for training (includes --sim2real-contact).')
 parser.add_argument("--reset-pose-json", action="append", default=[], help="Repeatable pose JSON; sample standing + these poses uniformly on every episode reset.")
 parser.add_argument("--reset-standing-pose-json", help="Replace only pool index 0's standing reset pose; preserve trained observation/action reference angles.")
 parser.add_argument("--extend-reset-pose-limits", action="store_true", help="Explicitly expand simulation joint limits to include all reset poses for the entire run.")
@@ -72,6 +74,8 @@ if args_cli.explicit_linked_motor and (args_cli.velocity_limit_sim is not None o
     parser.error('--explicit-linked-motor uses motor limits; do not combine with joint --effort-limit-sim/--velocity-limit-sim')
 if args_cli.sim2real_contact and not args_cli.explicit_linked_motor:
     parser.error('--sim2real-contact requires --explicit-linked-motor')
+if args_cli.sim2real_tuned_mechanics and not args_cli.explicit_linked_motor:
+    parser.error('--sim2real-tuned-mechanics requires --explicit-linked-motor')
 # Validate saved poses before launching Kit. Direct script and -m both supported.
 if __package__:
     from .play_start_pose import load_pose_json
@@ -120,9 +124,9 @@ def main():
         drive = env_cfg.scene.robot.actuators['legs']
         print(f'TRAIN_MOTOR_CURRENT model={drive.current_model_revision}', flush=True)
         print(f'TRAIN_EXPLICIT_LINKED_MOTOR torque_Nm=1.024 speed_cutoff_rad_s=4.6 free_speed_rad_s={drive.motor_free_speed} physics_dt=0.001 solver_position=64 control_period=0.020 pid_pwm={drive.kp_pwm},{drive.ki_pwm},{drive.kd_pwm} integral_limit_pwm={drive.integral_limit_pwm} speed_is_not_hard_limit=True', flush=True)
-    if args_cli.sim2real_contact:
+    if args_cli.sim2real_contact or args_cli.sim2real_tuned_mechanics:
         from isaac_lab.sim2real_contact import configure_sim2real_contact
-        configure_sim2real_contact(env_cfg)
+        configure_sim2real_contact(env_cfg, tuned=args_cli.sim2real_tuned_mechanics)
     if args_cli.trot_frequency_hz is not None:
         env_cfg.trot_frequency_hz = args_cli.trot_frequency_hz
     if args_cli.trot_duty_factor is not None:

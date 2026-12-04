@@ -68,3 +68,18 @@ the same explicit configuration can use the normal environment-state resume.
 When continuing from an explicit checkpoint trained with a previous current
 or voltage model, use `--resume-env-state off` to load the policy and reset the environment.
 PhysX's internal solver state is not exactly restored by that mechanism.
+
+## December replay mechanics for training
+
+Add `--sim2real-tuned-mechanics` to the explicit flat training flags to opt in.
+It includes the flat contact and center-of-mass profile selected by
+`--sim2real-contact`. The four shin collision links, including the feet, use
+effective static/dynamic friction of 0.675/0.575, and the torso uses 0.80/0.60.
+The plane uses friction 1.0/1.0 with multiply combine, stiffness 10,000 N/m,
+damping 30 N·s/m and zero restitution.
+
+The explicit actuator adds 0.032 N·m of motor-axis static/sliding friction and
+0.050 N·m·s/rad of viscous damping at the 1 ms physics step. The resistance
+uses the replay's midpoint model of coupled motor axes and is separate from
+the PID and powered motor effort. Resuming a checkpoint from another physics
+profile requires `--resume-env-state off` to reset its environment.
