@@ -24,7 +24,8 @@ class LinkedMotorActuator(IdealPDActuator):
         self.motor_pwm = torch.zeros_like(self.motor_effort)
         self.raw_transform = MotorRawTransform(self._joint_names, device=self.motor_effort.device, dtype=self.motor_effort.dtype)
         self.current_model = MotorCurrentModel(device=self.motor_effort.device, dtype=self.motor_effort.dtype,
-                                               control_period_s=cfg.control_period_s)
+                                               control_period_s=cfg.control_period_s,
+                                               zero_pwm_brake_fraction=cfg.zero_pwm_brake_fraction)
         self.motor_current_a = torch.zeros_like(self.motor_effort)
         self.current_history = self.current_model.new_history(self.motor_current_a)
         self._gait_schedule = None
@@ -119,8 +120,8 @@ class LinkedMotorActuator(IdealPDActuator):
                 self.motor_pwm = torch.where(mask, motor_pwm, self.motor_pwm)
             self._refresh_mask.zero_()
             self._refresh_pending = False
-        # Current magnitude is updated with the controller. The direction and
-        # the directional speed cutoff are evaluated on each physics step.
+        # Fitted current is updated with the controller. Torque direction,
+        # optional zero-PWM braking and the speed cutoff use each physics step.
         motor_vel = joint_to_motor_velocity(joint_vel, self.thigh, self.shin)
         ids = self.raw_transform.indices
         motor_id_vel = motor_vel[:, ids]
@@ -168,6 +169,7 @@ class LinkedMotorActuatorCfg(IdealPDActuatorCfg):
     motor_speed_limit: float = 4.6
     motor_free_speed: float = MotorCurrentModel.nominal_free_speed_rad_s
     current_model_revision: str = MODEL_REVISION
+    zero_pwm_brake_fraction: float = 0.0
     control_decimation: int = 20
     control_period_s: float = 0.020
     kp_pwm: float = 7.0

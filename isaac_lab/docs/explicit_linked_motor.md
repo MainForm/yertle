@@ -44,6 +44,14 @@ the explicit drive still requires `--explicit-linked-motor --signed-joint-refere
   approximation because the model was fitted to servo feedback current.
   Joint-level effort and velocity bounds are made nonbinding for this
   profile. The signed-reference event releases the joint position stops.
+- Optional `zero_pwm_brake_fraction` in `LinkedMotorActuatorCfg` interpolates the
+  strength of an ideal short-circuit braking model. At 0 (default), the existing
+  fitted-torque path is used. A positive fraction replaces the fitted torque at
+  exactly zero commanded PWM with a torque opposing shaft speed, evaluated on
+  every physics step. The 3 ohm effective resistance comes from 6 V / 2 A stall
+  in the [FEETECH C001 specifications](https://ftservo.github.io/ftservo-wiki/products/models/st-3215-c001/main/).
+  This bounds a modeled braking case, without identifying the actual driver
+  state at zero PWM or changing the fitted current feedback.
 - Motor speed 4.6 rad/s is also a directional drive cutoff evaluated every
   physics step, not a hard speed cap. Momentum, contact and gravity can carry
   the actual speed beyond it. Braking torque remains permitted.

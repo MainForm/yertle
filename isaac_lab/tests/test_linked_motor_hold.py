@@ -93,6 +93,19 @@ class LinkedMotorHoldTests(unittest.TestCase):
             self.drive.applied_effort - 0.02 * motor_velocity[:, self.drive.raw_transform.indices],
         )
 
+    def test_zero_pwm_braking_replaces_fitted_torque_and_opposes_motion(self):
+        model = self.drive.current_model
+        speed = torch.tensor([[0., 1., -1., 1.] * 3])
+        pwm = torch.tensor([[0., 0., 0., 500.] * 3])
+        current = torch.ones_like(speed)
+        baseline = model.motor_effort(current, pwm, speed)
+
+        model.zero_pwm_brake_fraction = 1.0
+        torque = model.motor_effort(current, pwm, speed)
+        expected_brake = -0.765 * (6.8 / 3000) * model.pwm_per_rad_s * speed
+        torch.testing.assert_close(torque, torch.where(pwm == 0, expected_brake, baseline))
+        self.assertTrue(torch.all(torque[pwm == 0] * speed[pwm == 0] <= 0))
+
     def test_first_step_predicts_current_then_converts_it_to_torque(self):
         with patch.object(self.drive.current_model, "predict", wraps=self.drive.current_model.predict) as predict:
             effort = self.step(0.02)
