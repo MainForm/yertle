@@ -1,9 +1,12 @@
 # Explicit linked-motor training and playback
 
-`--explicit-linked-motor` selects a separate flat-task actuator profile in
-`train.py` and `play.py`. Without this flag the existing implicit profile is
-unchanged. The flag requires `--signed-joint-reference` and cannot be combined
-with the joint-level `--effort-limit-sim` or `--velocity-limit-sim` options.
+Flat `train.py` runs use the explicit linked-motor profile and the tuned
+contact mechanics by default. `--no-sim2real-tuned-mechanics` restores the
+previous defaults, where `--explicit-linked-motor` and `--signed-joint-reference`
+enable the explicit drive. Joint-level `--effort-limit-sim` and
+`--velocity-limit-sim` select the implicit path unless paired with an explicit
+request for the linked drive, which uses its own motor limits. In `play.py`,
+the explicit drive still requires `--explicit-linked-motor --signed-joint-reference`.
 
 - Physics: 1 ms, 20 physics steps per 20 ms policy action, position solver 64,
   velocity solver 0; the contact sensor follows the 1 ms physics period.
@@ -58,22 +61,20 @@ with the joint-level `--effort-limit-sim` or `--velocity-limit-sim` options.
 - Joint axes, action/observation layout and calibration are not modified.
   The ideal linkage is an assumption and must be compared with the hardware.
 
-For a new training run, add `--explicit-linked-motor --signed-joint-reference`
-to the desired flat-task training options; use the same two flags in `play.py`
-for that checkpoint. Existing implicit checkpoints can be evaluated in this
-new physics as an experiment, but their behavior may differ. If starting from
-an implicit checkpoint, intentionally reset incompatible environment state
-with `--resume-env-state off`; fresh runs need no checkpoint. Checkpoints from
-the same explicit configuration can use the normal environment-state resume.
+For a new flat training run, `--signed-joint-reference` still selects the
+0/+34/−85 degree action reference explicitly. The default actuator selection
+does not change the configured reference. When starting from an older
+checkpoint with different physics, reset incompatible environment state with
+`--resume-env-state off`. Checkpoints from the same explicit configuration can
+use the normal environment-state resume.
 When continuing from an explicit checkpoint trained with a previous current
 or voltage model, use `--resume-env-state off` to load the policy and reset the environment.
 PhysX's internal solver state is not exactly restored by that mechanism.
 
 ## December replay mechanics for training
 
-Add `--sim2real-tuned-mechanics` to the explicit flat training flags to opt in.
-It includes the flat contact and center-of-mass profile selected by
-`--sim2real-contact`. The four shin collision links, including the feet, use
+The default flat training profile includes the contact and center-of-mass
+profile selected by `--sim2real-contact`. The four shin collision links, including the feet, use
 effective static/dynamic friction of 0.675/0.575, and the torso uses 0.80/0.60.
 The plane uses friction 1.0/1.0 with multiply combine, stiffness 10,000 N/m,
 damping 30 N·s/m and zero restitution.

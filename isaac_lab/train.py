@@ -49,8 +49,8 @@ parser.add_argument("--velocity-limit-sim", type=float, default=None, help="Over
 parser.add_argument("--effort-limit-sim", type=float, default=None, help="Override PhysX actuator effort limit (N.m).")
 parser.add_argument('--explicit-linked-motor', action='store_true', help='Use linked motor PID and direct current model at 20ms, 1ms physics, solver 64, and motor-space penalties (flat task).')
 parser.add_argument('--sim2real-contact', action='store_true', help='Use the calibrated flat-task foot contact profile.')
-parser.add_argument('--sim2real-tuned-mechanics', action='store_true',
-                    help='Use the December replay motor resistance and contact profile for training (includes --sim2real-contact).')
+parser.add_argument('--sim2real-tuned-mechanics', action=argparse.BooleanOptionalAction, default=None,
+                    help='Use the December replay motor and contact physics (default for flat training without joint limit overrides).')
 parser.add_argument("--reset-pose-json", action="append", default=[], help="Repeatable pose JSON; sample standing + these poses uniformly on every episode reset.")
 parser.add_argument("--reset-standing-pose-json", help="Replace only pool index 0's standing reset pose; preserve trained observation/action reference angles.")
 parser.add_argument("--extend-reset-pose-limits", action="store_true", help="Explicitly expand simulation joint limits to include all reset poses for the entire run.")
@@ -68,14 +68,18 @@ if args_cli.body_tilt_termination_deg is not None and not 0 < args_cli.body_tilt
     parser.error("--body-tilt-termination-deg must be in (0,90].")
 if args_cli.extend_reset_pose_limits and not args_cli.reset_pose_json and not args_cli.reset_standing_pose_json:
     parser.error("--extend-reset-pose-limits requires --reset-pose-json or --reset-standing-pose-json.")
-if args_cli.explicit_linked_motor and (args_cli.task != 'flat' or not args_cli.signed_joint_reference):
-    parser.error('--explicit-linked-motor requires --task flat and --signed-joint-reference')
-if args_cli.explicit_linked_motor and (args_cli.velocity_limit_sim is not None or args_cli.effort_limit_sim is not None):
-    parser.error('--explicit-linked-motor uses motor limits; do not combine with joint --effort-limit-sim/--velocity-limit-sim')
-if args_cli.sim2real_contact and not args_cli.explicit_linked_motor:
+joint_limit_override = args_cli.velocity_limit_sim is not None or args_cli.effort_limit_sim is not None
+if args_cli.sim2real_tuned_mechanics is None:
+    args_cli.sim2real_tuned_mechanics = args_cli.task == 'flat' and not joint_limit_override
+use_linked_motor = args_cli.explicit_linked_motor or args_cli.sim2real_tuned_mechanics
+if use_linked_motor and args_cli.task != 'flat':
+    parser.error('Linked motor mechanics require --task flat')
+if use_linked_motor and joint_limit_override:
+    parser.error('Linked motor mechanics use motor limits; do not combine with joint --effort-limit-sim/--velocity-limit-sim')
+if args_cli.explicit_linked_motor and not args_cli.sim2real_tuned_mechanics and not args_cli.signed_joint_reference:
+    parser.error('--explicit-linked-motor without the tuned profile requires --signed-joint-reference')
+if args_cli.sim2real_contact and not use_linked_motor:
     parser.error('--sim2real-contact requires --explicit-linked-motor')
-if args_cli.sim2real_tuned_mechanics and not args_cli.explicit_linked_motor:
-    parser.error('--sim2real-tuned-mechanics requires --explicit-linked-motor')
 # Validate saved poses before launching Kit. Direct script and -m both supported.
 if __package__:
     from .play_start_pose import load_pose_json
@@ -118,7 +122,7 @@ _TASKS = {
 def main():
     TASK, EnvCfg, RunnerCfg = _TASKS[args_cli.task]
     env_cfg = EnvCfg()
-    if args_cli.explicit_linked_motor:
+    if use_linked_motor:
         from isaac_lab.linked_motor_training import configure_linked_motor_actuator
         configure_linked_motor_actuator(env_cfg)
         drive = env_cfg.scene.robot.actuators['legs']
