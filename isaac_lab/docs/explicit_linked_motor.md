@@ -51,6 +51,11 @@ the explicit drive still requires `--explicit-linked-motor --signed-joint-refere
   in the [FEETECH C001 specifications](https://ftservo.github.io/ftservo-wiki/products/models/st-3215-c001/main/).
   This bounds a modeled braking case, without identifying the actual driver
   state at zero PWM or changing the fitted current feedback.
+- Optional `active_brake_nm_s_rad` supplies three shaft braking coefficients
+  (shoulder, thigh, shin), shared across the four legs. Every physics step,
+  the drive subtracts each coefficient times its signed shaft speed from
+  the predicted-current torque, including at nonzero PWM. The coefficients
+  default to `(0.290, 0.250, 0.145)` N m s/rad and cannot be enabled with `zero_pwm_brake_fraction`.
 - Motor speed 4.6 rad/s is also a directional drive cutoff evaluated every
   physics step, not a hard speed cap. Momentum, contact and gravity can carry
   the actual speed beyond it. Braking torque remains permitted.

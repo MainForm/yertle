@@ -8,7 +8,7 @@ from isaaclab.utils import configclass
 
 from .motor_current_model import MODEL_REVISION, MotorCurrentModel
 from .motor_drive_math import joint_to_motor_velocity, limit_motor_effort, motor_to_joint_effort
-from .motor_operating_range import MotorRawTransform, RAW_PER_RAD
+from .motor_operating_range import MOTOR_JOINT_NAMES, MotorRawTransform, RAW_PER_RAD
 from .firmware_pid_torch import firmware_pid_step
 
 
@@ -23,9 +23,12 @@ class LinkedMotorActuator(IdealPDActuator):
         # Signed motor PWM in articulation order; held between controller ticks.
         self.motor_pwm = torch.zeros_like(self.motor_effort)
         self.raw_transform = MotorRawTransform(self._joint_names, device=self.motor_effort.device, dtype=self.motor_effort.dtype)
+        brake_by_kind = dict(zip(("shoulder", "thigh", "shin"), cfg.active_brake_nm_s_rad, strict=True))
+        brake_by_motor = tuple(brake_by_kind[name.rsplit("_", 1)[1]] for name in MOTOR_JOINT_NAMES)
         self.current_model = MotorCurrentModel(device=self.motor_effort.device, dtype=self.motor_effort.dtype,
                                                control_period_s=cfg.control_period_s,
-                                               zero_pwm_brake_fraction=cfg.zero_pwm_brake_fraction)
+                                               zero_pwm_brake_fraction=cfg.zero_pwm_brake_fraction,
+                                               active_brake_nm_s_rad_by_motor=brake_by_motor)
         self.motor_current_a = torch.zeros_like(self.motor_effort)
         self.current_history = self.current_model.new_history(self.motor_current_a)
         self._gait_schedule = None
@@ -170,6 +173,8 @@ class LinkedMotorActuatorCfg(IdealPDActuatorCfg):
     motor_free_speed: float = MotorCurrentModel.nominal_free_speed_rad_s
     current_model_revision: str = MODEL_REVISION
     zero_pwm_brake_fraction: float = 0.0
+    # Shoulder, thigh, shin in N m s/rad, shared by the four legs.
+    active_brake_nm_s_rad: tuple[float, float, float] = (0.290, 0.250, 0.145)
     control_decimation: int = 20
     control_period_s: float = 0.020
     kp_pwm: float = 7.0

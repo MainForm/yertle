@@ -29,10 +29,20 @@ class MotorCurrentModel:
     torque_per_amp = 0.765
     nominal_free_speed_rad_s = 6.8 / 0.56673325231
 
-    def __init__(self, *, device, dtype, control_period_s, zero_pwm_brake_fraction=0.0):
+    def __init__(self, *, device, dtype, control_period_s, zero_pwm_brake_fraction=0.0,
+                 active_brake_nm_s_rad_by_motor=None):
         if not 0.0 <= zero_pwm_brake_fraction <= 1.0:
             raise ValueError("Zero-PWM brake fraction must be between 0 and 1")
         self.zero_pwm_brake_fraction = zero_pwm_brake_fraction
+        self.active_brake_nm_s_rad = None
+        if active_brake_nm_s_rad_by_motor is not None:
+            coefficients = tuple(active_brake_nm_s_rad_by_motor)
+            if len(coefficients) != 12 or any(not math.isfinite(v) or v < 0 for v in coefficients):
+                raise ValueError("Expected 12 finite, nonnegative motor brake coefficients")
+            if any(coefficients):
+                if zero_pwm_brake_fraction:
+                    raise ValueError("Use one electrical brake model at a time")
+                self.active_brake_nm_s_rad = torch.tensor(coefficients, device=device, dtype=dtype)
         profile = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
         if (profile["revision"] != MODEL_REVISION or profile["motor_id_order"] != "1..12"
                 or tuple(profile["coefficient_order"]) != COEFFICIENT_ORDER):
@@ -225,6 +235,8 @@ class MotorCurrentModel:
     def motor_effort(self, current_a, pwm, velocity_rad_s):
         """Convert feedback-current magnitude to signed servo output-shaft torque."""
         fitted_torque = current_a * self.torque_per_amp * pwm.sign()
+        if self.active_brake_nm_s_rad is not None:
+            return fitted_torque - self.active_brake_nm_s_rad * velocity_rad_s
         if self.zero_pwm_brake_fraction == 0.0:
             return fitted_torque
 

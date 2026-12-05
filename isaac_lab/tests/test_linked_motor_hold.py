@@ -107,6 +107,32 @@ class LinkedMotorHoldTests(unittest.TestCase):
         torch.testing.assert_close(torque, torch.where(pwm == 0, expected_brake, baseline))
         self.assertTrue(torch.all(torque[pwm == 0] * speed[pwm == 0] <= 0))
 
+    def test_active_brake_applies_at_nonzero_and_zero_pwm(self):
+        model = MotorCurrentModel(device="cpu", dtype=torch.float32, control_period_s=.020,
+                                  active_brake_nm_s_rad_by_motor=(.1, .2, .3) * 4)
+        speed = torch.tensor([[1., -1., 1.] * 4])
+        pwm = torch.tensor([[50., -50., 0.] * 4])
+        current = torch.ones_like(speed)
+        expected = torch.tensor([[.665, -.565, -.3] * 4])
+        torch.testing.assert_close(model.motor_effort(current, pwm, speed), expected)
+
+    def test_default_active_brake_coefficients(self):
+        actuators = types.ModuleType('isaaclab.actuators')
+        actuators.IdealPDActuator = type('IdealPDActuator', (), {})
+        actuators.IdealPDActuatorCfg = type('IdealPDActuatorCfg', (), {})
+        utils = types.ModuleType('isaaclab.utils')
+        utils.configclass = lambda cls: cls
+        sim = types.ModuleType('isaaclab.sim')
+        sim.SimulationContext = type('SimulationContext', (), {})
+        isaaclab = types.ModuleType('isaaclab')
+        isaaclab.__path__ = []
+        path = Path(__file__).resolve().parents[1] / 'linked_motor_training.py'
+        spec = importlib.util.spec_from_file_location('isaac_lab._hold_cfg_test', path)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {'isaaclab': isaaclab, 'isaaclab.actuators': actuators, 'isaaclab.utils': utils, 'isaaclab.sim': sim}):
+            spec.loader.exec_module(module)
+        self.assertEqual(module.LinkedMotorActuatorCfg.active_brake_nm_s_rad, (0.290, 0.250, 0.145))
+
     def test_first_step_predicts_current_then_converts_it_to_torque(self):
         with patch.object(self.drive.current_model, "predict", wraps=self.drive.current_model.predict) as predict:
             effort = self.step(0.02)
