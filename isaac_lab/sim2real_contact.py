@@ -9,7 +9,7 @@ from .foot_geometry import FOOT_NAMES
 
 
 GROUND_STIFFNESS = 10_000.0
-GROUND_DAMPING = 30.0
+GROUND_DAMPING = 100.0
 
 
 def verify_ground_material(env):
