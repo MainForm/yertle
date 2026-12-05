@@ -95,10 +95,11 @@ class LinkedMotorHoldTests(unittest.TestCase):
 
     def test_zero_pwm_braking_replaces_fitted_torque_and_opposes_motion(self):
         model = self.drive.current_model
-        speed = torch.tensor([[0., 1., -1., 1.] * 3])
-        pwm = torch.tensor([[0., 0., 0., 500.] * 3])
+        speed = torch.tensor([[0., 1., -1., 1., -1., 0.] * 2])
+        pwm = torch.tensor([[0., 0., 0., 50., -50., 50.] * 2])
         current = torch.ones_like(speed)
-        baseline = model.motor_effort(current, pwm, speed)
+        baseline = current * 0.765 * pwm.sign()
+        torch.testing.assert_close(model.motor_effort(current, pwm, speed), baseline)
 
         model.zero_pwm_brake_fraction = 1.0
         torque = model.motor_effort(current, pwm, speed)
@@ -133,15 +134,14 @@ class LinkedMotorHoldTests(unittest.TestCase):
         for name, value in self.drive.current_history.items():
             torch.testing.assert_close(value[1], history[name])
 
-    def test_pwm_and_current_held_while_torque_direction_can_change(self):
-        self.step(0.02)
+    def test_held_drive_direction_and_speed_cutoff(self):
+        held_torque = self.step(0.02)
         held_pwm = self.drive.motor_pwm.clone()
         held_current = self.drive.motor_current_a.clone()
-        moving_torque = self.step(0.02, speed=10)
+        torch.testing.assert_close(self.step(0.02, speed=1), held_torque)
+        torch.testing.assert_close(self.step(0.02, speed=10), held_torque.clamp_max(0))
         torch.testing.assert_close(self.drive.motor_pwm, held_pwm)
         torch.testing.assert_close(self.drive.motor_current_a, held_current)
-        self.assertTrue(torch.all(moving_torque < 0))
-        self.assertLessEqual(moving_torque.abs().max().item(), 1.024001)
 
     def test_peak_correction_uses_travel_partial_strength_and_elapsed_time(self):
         model = self.drive.current_model

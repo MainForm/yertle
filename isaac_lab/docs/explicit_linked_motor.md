@@ -19,8 +19,8 @@ the explicit drive still requires `--explicit-linked-motor --signed-joint-refere
   The simulation assumes a fixed 20 ms feedback interval (the real firmware
   uses actual fresh-feedback dt) and rounds the output as the firmware does.
 - Firmware-style conditional integration blocks windup at its +/-1000 PWM
-  output limit. PWM and predicted current magnitude are held for 20 ms,
-  while torque direction is evaluated at each 1 ms physics step.
+  output limit. PWM and predicted current magnitude are held for 20 ms.
+  The optional brake and the directional speed cutoff use the live shaft speed.
   The subsequent 1.024 Nm torque
   clamp and 4.6 rad/s directional cutoff are simulation plant constraints
   and do not feed back into firmware anti-windup. An
@@ -39,14 +39,13 @@ the explicit drive still requires `--explicit-linked-motor --signed-joint-refere
   bounded to 0–4 A.
 - Torque magnitude is predicted current in amperes times 0.765 N·m/A, the
   rated output torque per ampere from the STS3215-C001 product specification.
-  Direction follows the sign of commanded PWM
-  minus the nominal speed-dependent opposing term. This conversion is an
+  Drive direction follows the sign of commanded PWM. This conversion is an
   approximation because the model was fitted to servo feedback current.
   Joint-level effort and velocity bounds are made nonbinding for this
   profile. The signed-reference event releases the joint position stops.
 - Optional `zero_pwm_brake_fraction` in `LinkedMotorActuatorCfg` interpolates the
-  strength of an ideal short-circuit braking model. At 0 (default), the existing
-  fitted-torque path is used. A positive fraction replaces the fitted torque at
+  strength of an ideal short-circuit braking model. At 0 (default), zero PWM
+  produces zero electrical torque. A positive fraction adds electrical braking at
   exactly zero commanded PWM with a torque opposing shaft speed, evaluated on
   every physics step. The 3 ohm effective resistance comes from 6 V / 2 A stall
   in the [FEETECH C001 specifications](https://ftservo.github.io/ftservo-wiki/products/models/st-3215-c001/main/).

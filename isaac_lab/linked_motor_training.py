@@ -120,8 +120,8 @@ class LinkedMotorActuator(IdealPDActuator):
                 self.motor_pwm = torch.where(mask, motor_pwm, self.motor_pwm)
             self._refresh_mask.zero_()
             self._refresh_pending = False
-        # Fitted current is updated with the controller. Torque direction,
-        # optional zero-PWM braking and the speed cutoff use each physics step.
+        # Fitted current and drive direction come from the controller tick.
+        # Optional zero-PWM braking and the speed cutoff use live shaft speed.
         motor_vel = joint_to_motor_velocity(joint_vel, self.thigh, self.shin)
         ids = self.raw_transform.indices
         motor_id_vel = motor_vel[:, ids]

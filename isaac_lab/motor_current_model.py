@@ -47,7 +47,7 @@ class MotorCurrentModel:
             raise ValueError("Unsupported motor current correction profile")
         # The extra slot covers a reset refresh between two regular PID ticks.
         self.history_samples = math.ceil(0.100 / control_period_s) + 1
-        # Convert output-shaft speed into its equivalent PWM at nominal voltage.
+        # Scale for the optional zero-PWM brake model.
         nominal_v = torch.tensor(
             (6.8, 6.7, 6.8, 6.75, 6.7, 6.7, 6.7, 6.8, 6.7, 6.8, 6.8, 6.8),
             device=device, dtype=dtype,
@@ -224,15 +224,14 @@ class MotorCurrentModel:
 
     def motor_effort(self, current_a, pwm, velocity_rad_s):
         """Convert feedback-current magnitude to signed servo output-shaft torque."""
-        opposing_pwm = self.pwm_per_rad_s * velocity_rad_s
-        fitted_torque = current_a * self.torque_per_amp * torch.sign(pwm - opposing_pwm)
+        fitted_torque = current_a * self.torque_per_amp * pwm.sign()
         if self.zero_pwm_brake_fraction == 0.0:
             return fitted_torque
 
         # An ideal short of the winding lets back EMF drive a reverse current.
         # Estimate 3 ohm from the C001 rated test point of 2 A stall at 6 V.
         # Use 6.8 V as the existing crossover's nominal voltage reference.
-        brake_current = opposing_pwm * (6.8 / (1000.0 * 3.0))
+        brake_current = velocity_rad_s * self.pwm_per_rad_s * (6.8 / (1000.0 * 3.0))
         brake_torque = -self.zero_pwm_brake_fraction * self.torque_per_amp * brake_current
         # The fitted current is a servo feedback estimate, not a second winding current.
         return torch.where(pwm == 0, brake_torque, fitted_torque)
