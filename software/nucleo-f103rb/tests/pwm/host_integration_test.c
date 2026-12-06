@@ -132,6 +132,11 @@ int main(void)
     receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&imu_failure_request,1);
     assert(imu_tx_length==53U && imu_tx_failure_sequence==7U && imu_tx_valid);
     attach_imu_failure=false;
+    const uint8_t with_task_timing = 0x07U;
+    receive(&c, MESSAGE_GET_SENSOR_FEEDBACK, &with_task_timing, 1);
+    assert(c.task_timing_enabled && imu_tx_length == 24U && imu_tx_valid);
+    receive(&c, MESSAGE_GET_SENSOR_FEEDBACK, &imu_failure_request, 1);
+    assert(!c.task_timing_enabled && imu_tx_length == 24U && imu_tx_valid);
     receive(&c,MESSAGE_GET_SENSOR_FEEDBACK,&bad_sensor_flag,1);
     assert(last_result==MESSAGE_NACK&&last_error==ERROR_INVALID_FLAGS);
     assert(!c.lease_established);

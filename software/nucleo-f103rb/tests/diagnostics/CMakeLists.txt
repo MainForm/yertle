@@ -194,3 +194,14 @@ add_test(NAME firmware_sensor_task_optical_retry COMMAND firmware_sensor_task_te
 add_test(NAME firmware_sensor_task_optical_startup_failure COMMAND firmware_sensor_task_test missing-at-boot)
 add_test(NAME firmware_sensor_task_imu_startup_failure COMMAND firmware_sensor_task_test imu-missing-at-boot)
 add_test(NAME firmware_sensor_task_imu_read_failure COMMAND firmware_sensor_task_test imu-fail-at-runtime)
+
+
+add_executable(firmware_task_timing_test task_timing_test.c ../../firmware/src/task_timing.c)
+target_include_directories(firmware_task_timing_test PRIVATE ../../firmware/include)
+target_compile_definitions(firmware_task_timing_test PRIVATE TASK_TIMING_TEST=1)
+if(MSVC)
+    target_compile_options(firmware_task_timing_test PRIVATE /W4 /WX /UNDEBUG)
+else()
+    target_compile_options(firmware_task_timing_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME firmware_task_timing_test COMMAND firmware_task_timing_test)

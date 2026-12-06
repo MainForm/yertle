@@ -25,6 +25,7 @@ add_executable(yertle_f103rb
     src/calibration_flash.c
     src/calibration_store.c
     src/sensor_task.c
+    src/task_timing.c
     ${STS3215_DIR}/src/sts3215_protocol.c
     ${STM32F1_DEVICE_DIR}/Source/Templates/system_stm32f1xx.c
     ${STM32F1_DEVICE_DIR}/Source/Templates/gcc/startup_stm32f103xb.s)

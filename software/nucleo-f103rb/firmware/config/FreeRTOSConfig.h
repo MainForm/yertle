@@ -27,6 +27,12 @@
 #define configUSE_TASK_NOTIFICATIONS             1
 #define configUSE_TRACE_FACILITY                 0
 #define configUSE_STATS_FORMATTING_FUNCTIONS     0
+
+/* Measure time scheduled on the core using the board's DWT counter. */
+void task_timing_switched_in(const void *handle);
+void task_timing_switched_out(void);
+#define traceTASK_SWITCHED_IN()  task_timing_switched_in((const void *)pxCurrentTCB)
+#define traceTASK_SWITCHED_OUT() task_timing_switched_out()
 #define configCHECK_FOR_STACK_OVERFLOW           2
 #define configQUEUE_REGISTRY_SIZE                0
 

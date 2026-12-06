@@ -1,5 +1,6 @@
 #include "pwm_control.h"
 #include "motor_control.h"
+#include "task_timing.h"
 #include "motor_safe_stop.h"
 #include "position_pid.h"
 #include "calibration_store.h"
@@ -691,6 +692,7 @@ static void service_pid(const control_context *s, const motor_feedback_set_t *fe
 {
     /* Sample each measurement once, including when a UART write fails. */
     if (!s->pid_restart && feedback->sequence == last_sample) return;
+    task_timing_phase(TIMING_ACTUATOR, ACTUATOR_PID);
     if (s->pid_restart) {
         memset(axes, 0, sizeof axes);
         taskENTER_CRITICAL();
@@ -722,10 +724,12 @@ static void service_pid(const control_context *s, const motor_feedback_set_t *fe
 
     last_sample = feedback->sequence;
     last_feedback_ms = feedback->uptime_ms;
+    task_timing_phase(TIMING_ACTUATOR, ACTUATOR_OUTPUT);
     const uint32_t calculated_ms = milliseconds();
     const uint8_t result = send_drive_output(s, duty);
     const uint32_t output_done_ms = milliseconds();
     publish_pid_output(s, feedback, dt_ms, duty, calculated_ms, output_done_ms, result);
+    task_timing_phase(TIMING_ACTUATOR, ACTUATOR_DISPATCH);
     record_drive_result(result);
     if (result != YPWM_OK) return;
 
@@ -741,6 +745,7 @@ static void service_pid(const control_context *s, const motor_feedback_set_t *fe
 static void service_raw(const control_context *s)
 {
     if (!s->raw_pending) return;
+    task_timing_phase(TIMING_ACTUATOR, ACTUATOR_OUTPUT);
     uint8_t result;
     if (!s->raw_preview) {
         result = send_drive_output(s, s->raw);
@@ -789,6 +794,7 @@ static void service_drive(const control_context *s, uint32_t now)
         return;
     }
 
+    task_timing_phase(TIMING_ACTUATOR, ACTUATOR_FEEDBACK);
     motor_feedback_set_t feedback;
     if (!sensor_get_motor_feedback_snapshot(&feedback) ||
         motor_feedback_status(&feedback) != MOTOR_FEEDBACK_VALID) {
@@ -800,8 +806,11 @@ static void service_drive(const control_context *s, uint32_t now)
         return;
     }
 
+    task_timing_phase(TIMING_ACTUATOR, ACTUATOR_DISPATCH);
     if (s->backend == YPWM_POSITION) {
+        task_timing_phase(TIMING_ACTUATOR, ACTUATOR_OUTPUT);
         const uint8_t result = send_drive_output(s, NULL);
+        task_timing_phase(TIMING_ACTUATOR, ACTUATOR_DISPATCH);
         record_drive_result(result);
         if (result != YPWM_OK) return;
         taskENTER_CRITICAL();
@@ -879,10 +888,12 @@ void motor_control_service(void)
     control_context s=snapshot();const uint32_t now=milliseconds();
     if(s.phase!=MOTOR_CONTROL_STOPPING)returning.outcome=MOTOR_STOP_NONE;
     if (s.phase == MOTOR_CONTROL_BOOT) {
+        task_timing_phase(TIMING_ACTUATOR, ACTUATOR_BOOT);
         service_motor_boot();
         return;
     }
     if (s.phase == MOTOR_CONTROL_REGISTER_WRITE) {
+        task_timing_phase(TIMING_ACTUATOR, ACTUATOR_STOP);
         service_register_write_stop();
         return;
     }
@@ -906,8 +917,10 @@ void motor_control_service(void)
         s = snapshot();
     }
     if (s.phase == MOTOR_CONTROL_STOPPING) {
+        task_timing_phase(TIMING_ACTUATOR, ACTUATOR_STOP);
         service_stop(&s, now);
     } else if (s.phase == MOTOR_CONTROL_FAILED && s.unknown) {
+        task_timing_phase(TIMING_ACTUATOR, ACTUATOR_STOP);
         if (host_protocol_get_state() == HOST_FSM_BOOT) return;
         (void)motor_device_torque_mask(YPWM_ALL_MASK, false);
         uint16_t unknown = YPWM_ALL_MASK;

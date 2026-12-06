@@ -8,6 +8,7 @@
 #include "board_clock.h"
 #include "motor_device.h"
 #include "sensor_task.h"
+#include "task_timing.h"
 
 /* Required by newlib-nano when the vendor startup invokes __libc_init_array. */
 void _init(void)
@@ -26,6 +27,7 @@ int main(void)
 {
     static sensor_devices_t sensors;
     BaseType_t created;
+    TaskHandle_t handle;
 
     board_clock_init();
     (void) pmw3901_device_init(&sensors.optical_flow);
@@ -41,8 +43,9 @@ int main(void)
                           configMINIMAL_STACK_SIZE * 4U,
                           NULL,
                           tskIDLE_PRIORITY + 3U,
-                          NULL);
+                          &handle);
     configASSERT(created == pdPASS);
+    task_timing_register(TIMING_HOST, handle);
 
     created = xTaskCreate(actuator_task,
                           "actuator",
@@ -51,8 +54,9 @@ int main(void)
                           configMINIMAL_STACK_SIZE * 5U,
                           NULL,
                           tskIDLE_PRIORITY + 4U,
-                          NULL);
+                          &handle);
     configASSERT(created == pdPASS);
+    task_timing_register(TIMING_ACTUATOR, handle);
 
     created = xTaskCreate(sensor_task,
                           "sensors",
@@ -60,8 +64,9 @@ int main(void)
                           configMINIMAL_STACK_SIZE * 3U,
                           &sensors,
                           tskIDLE_PRIORITY + 2U,
-                          NULL);
+                          &handle);
     configASSERT(created == pdPASS);
+    task_timing_register(TIMING_SENSOR, handle);
 
     vTaskStartScheduler();
 

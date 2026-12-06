@@ -1,4 +1,5 @@
 #include "sensor_task.h"
+#include "task_timing.h"
 
 #include "FreeRTOS.h"
 #include "semphr.h"
@@ -63,6 +64,8 @@ void sensor_task(void *argument)
     uint32_t failure_uptime_ms = 0U; /* Zero denotes a failure before the scheduler. */
 
     for (;;) {
+        task_timing_begin(TIMING_SENSOR, SENSOR_MOTOR);
+        uint8_t timing_faults = 0U;
         motor_feedback_set_t sample = { 0 };
         imu_feedback_t imu = { 0 };
         /* The driver serializes motor I/O on both buses. */
@@ -70,6 +73,7 @@ void sensor_task(void *argument)
         sample.sequence = ++feedback_sequence;
         sample.uptime_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 
+        task_timing_phase(TIMING_SENSOR, SENSOR_MOTOR_CACHE);
         const bool motor_published = xSemaphoreTake(feedback_mutex, portMAX_DELAY) == pdTRUE;
         if (motor_published) {
             latest_motor_slot = paired_motor_slot ^ 1U;
@@ -80,7 +84,13 @@ void sensor_task(void *argument)
         imu.sequence = sample.sequence;
         const bool imu_ready = imu_device->ready;
         if (imu_ready || (int32_t)(xTaskGetTickCount() - next_imu_probe) >= 0) {
-            if (imu_ready || imu_device_init(imu_device)) {
+            bool initialized = imu_ready;
+            if (!initialized) {
+                task_timing_phase(TIMING_SENSOR, SENSOR_IMU_INIT);
+                initialized = imu_device_init(imu_device);
+            }
+            if (initialized) {
+                task_timing_phase(TIMING_SENSOR, SENSOR_IMU_READ);
                 imu.valid = imu_device_read(imu_device, &imu.raw);
                 if (imu.valid) {
                     imu.uptime_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
@@ -91,7 +101,9 @@ void sensor_task(void *argument)
             }
         }
 
+        task_timing_phase(TIMING_SENSOR, SENSOR_IMU_CACHE);
         if (imu_device->failure.sequence != last_imu_failure) {
+            timing_faults |= TIMING_IMU_FAILURE;
             last_imu_failure = imu_device->failure.sequence;
             failure_uptime_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
         }
@@ -107,8 +119,11 @@ void sensor_task(void *argument)
         /* The motor/IMU pair is available before any blocking optical work. */
         const TickType_t flow_now = xTaskGetTickCount();
         if (flow->feedback.ready || (int32_t)(flow_now - next_flow_probe) >= 0) {
+            task_timing_phase(TIMING_SENSOR, SENSOR_OPTICAL);
+            const uint32_t optical_errors = flow->feedback.errors;
             const bool ready = flow->feedback.ready ? pmw3901_device_service(flow)
                                                    : pmw3901_device_init(flow);
+            if (flow->feedback.errors != optical_errors) timing_faults |= TIMING_OPTICAL_FAILURE;
             if (!ready) {
                 next_flow_probe = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_RETRY_MS);
             }
@@ -117,6 +132,8 @@ void sensor_task(void *argument)
                 (void) xSemaphoreGive(feedback_mutex);
             }
         }
+
+        task_timing_end(TIMING_SENSOR, timing_faults);
 
         /* Keep the periodic schedule but skip missed periods after long I/O. */
         const TickType_t period = pdMS_TO_TICKS(SENSOR_PERIOD_MS);

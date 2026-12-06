@@ -17,6 +17,7 @@
 #include "pmw3901_spi_diagnostic.h"
 #include "register_write_diagnostics.h"
 #include "pwm_control.h"
+#include "task_timing.h"
 
 #define YERTLE_PROTOCOL_VERSION              1U
 #define YERTLE_PROTOCOL_MAX_PAYLOAD          64U
@@ -146,6 +147,10 @@ typedef struct {
     host_fsm_state_t state;
     TickType_t last_host_heartbeat_tick;
     TickType_t last_idle_monitor_tick;
+    TickType_t task_timing_requested_at, task_timing_sent_at;
+    bool task_timing_enabled;
+    uint8_t task_timing_next;
+    uint32_t task_timing_seq[TIMING_TASK_COUNT], task_timing_failure_seq;
     bool idle_monitor_seen;
     TickType_t last_f103_heartbeat_tick;
     uint16_t tx_sequence;
@@ -342,7 +347,7 @@ static void send_hello_ack(protocol_context_t *context)
         YERTLE_PROTOCOL_VERSION,
         0x01U | YPWM_CAPABILITY | YPWM_IDLE_MONITOR_CAPABILITY | YPWM_DIRECT_CAPABILITY,
         14U | ((YPWM_REGISTER_MODE_CAPABILITY | YPWM_REGISTER_WRITE_CAPABILITY) >> 8U),
-        1U, 0U /* capability 0x00010000: IMU I2C failure details */
+        1U | (TASK_TIMING_CAPABILITY >> 16U), 0U /* IMU failures and optional task timings */
     };
     send_frame(context, MESSAGE_HELLO_ACK, payload, sizeof(payload));
 }
@@ -691,7 +696,7 @@ static void set_host_connected(protocol_context_t *context, bool connected)
         return;
     }
     context->host_connected = connected;
-    if (!connected) {context->lease_established = false;context->idle_monitor_seen=false;motor_control_connection_reset();}
+    if (!connected) {context->lease_established = false;context->idle_monitor_seen=false;context->task_timing_enabled=false;motor_control_connection_reset();}
     const uint8_t payload[] = { EVENT_HOST_LINK_CHANGED, connected ? 1U : 0U };
     send_frame(context, MESSAGE_EVENT, payload, sizeof(payload));
 }
@@ -826,7 +831,8 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
 
     const uint8_t sensor_options = extended_sensor_feedback ? raw[YERTLE_PROTOCOL_HEADER_SIZE] : 0U;
     if (extended_sensor_feedback && sensor_options != SENSOR_FEEDBACK_REQUEST_IMU_READY &&
-        sensor_options != (SENSOR_FEEDBACK_REQUEST_IMU_READY | SENSOR_FEEDBACK_REQUEST_IMU_FAILURE)) {
+        sensor_options != (SENSOR_FEEDBACK_REQUEST_IMU_READY | SENSOR_FEEDBACK_REQUEST_IMU_FAILURE) &&
+        sensor_options != (SENSOR_FEEDBACK_REQUEST_IMU_READY | SENSOR_FEEDBACK_REQUEST_IMU_FAILURE | TASK_TIMING_REQUEST)) {
         send_result(context, MESSAGE_NACK, type, sequence, ERROR_INVALID_FLAGS);
         return;
     }
@@ -925,6 +931,8 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
         send_fsm_state(context, sequence);
         break;
     case MESSAGE_GET_SENSOR_FEEDBACK: {
+        context->task_timing_enabled = (sensor_options & TASK_TIMING_REQUEST) != 0U;
+        if (context->task_timing_enabled) context->task_timing_requested_at = xTaskGetTickCount();
         motor_feedback_set_t feedback;
         imu_feedback_t imu;
         pmw3901_feedback_t flow;
@@ -1086,6 +1094,29 @@ static void report_host_state(protocol_context_t *context)
     }
 }
 
+static void service_task_timing(protocol_context_t *context)
+{
+    const TickType_t now = xTaskGetTickCount();
+    if (!context->host_connected || !context->task_timing_enabled || context->result_count ||
+        now - context->task_timing_requested_at >= pdMS_TO_TICKS(500U) ||
+        now - context->task_timing_sent_at < pdMS_TO_TICKS(100U)) return;
+
+    context->task_timing_sent_at = now;
+    uint8_t payload[TASK_TIMING_PAYLOAD_SIZE];
+    uint32_t sequence = task_timing_encode(TIMING_SENSOR, true, context->task_timing_failure_seq, payload);
+    if (sequence) {
+        if (send_frame(context, TASK_TIMING_MESSAGE, payload, sizeof payload))
+            context->task_timing_failure_seq = sequence;
+        return;
+    }
+
+    const task_timing_id_t id = (task_timing_id_t)context->task_timing_next;
+    context->task_timing_next = (uint8_t)((id + 1U) % TIMING_TASK_COUNT);
+    sequence = task_timing_encode(id, false, context->task_timing_seq[id], payload);
+    if (sequence && send_frame(context, TASK_TIMING_MESSAGE, payload, sizeof payload))
+        context->task_timing_seq[id] = sequence;
+}
+
 void host_protocol_task(void *argument)
 {
     /* One host task owns the replay/diagnostic cache. Keep it off the 2 KiB
@@ -1102,28 +1133,39 @@ void host_protocol_task(void *argument)
     transition_state(&context, HOST_FSM_DISARMED, STATE_CAUSE_BOOT_COMPLETE, false);
 
     for (;;) {
+        task_timing_begin(TIMING_HOST, HOST_SAFETY);
         service_safety_state(&context);
         expire_host_link(&context);
+        task_timing_phase(TIMING_HOST, HOST_RESULT_TX);
         service_result_tx(&context);
         /* A failed TX can consume 20 ms; recheck safety before accepting RX. */
+        task_timing_phase(TIMING_HOST, HOST_SAFETY);
         service_safety_state(&context);
         expire_host_link(&context);
+        task_timing_phase(TIMING_HOST, HOST_RX);
         process_host_rx(&context);
+        task_timing_phase(TIMING_HOST, HOST_SAFETY);
         service_safety_state(&context);
         expire_host_link(&context);
 
         if (context.offsets_job_active || context.register_job_active) {
+            task_timing_phase(TIMING_HOST, HOST_REGISTER);
             service_position_offsets(&context);
             service_motor_register(&context);
             service_motor_register_write(&context);
+            task_timing_phase(TIMING_HOST, HOST_SAFETY);
             service_safety_state(&context);
             expire_host_link(&context);
         }
 
         /* Safety and link checks above precede the transition and reporting. */
+        task_timing_phase(TIMING_HOST, HOST_CONTROL);
         try_enter_control_ready(&context);
         service_pwm(&context);
+        task_timing_phase(TIMING_HOST, HOST_REPORT);
         report_host_state(&context);
+        service_task_timing(&context);
+        task_timing_end(TIMING_HOST, 0U);
 
         vTaskDelay(pdMS_TO_TICKS(2));
     }

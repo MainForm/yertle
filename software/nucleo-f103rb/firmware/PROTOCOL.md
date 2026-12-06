@@ -518,6 +518,28 @@ blocks PWM PID arming and produces stop reason15 CALIBRATION if a PID cycle
 is attempted. Use the matching PC CLI to prevent mixed-reference startup.
 
 
+## F103 task timing (0x94)
+
+HELLO capability 0x00020000 advertises task timing. A host opts in by adding
+bit 0x04 to the one-byte GET_SENSOR_FEEDBACK request with options 0x03
+(resulting in 0x07). The usual feedback reply retains its existing layout.
+The host task sends at most one optional timing frame per 100 ms, after normal
+safety, result and report handling. An opt-in request remains valid for 500 ms.
+
+The 64-byte timing payload holds schema (1), task (sensor=0, actuator=1,
+host=2), flags (bit 0 IMU failure, bit 1 optical failure, bit 7 retained
+failure snapshot), phase mask, and a little-endian u32 cycle sequence. It then
+holds pairs of little-endian u32 values for the total and six phases.
+Each pair is elapsed microseconds followed by scheduled microseconds.
+Elapsed excludes the periodic sleep after the cycle. Scheduled counts time
+between FreeRTOS switches, including ISR time while that task is selected.
+The difference includes both preemption and blocking within a cycle.
+
+Regular telemetry samples the most recent completed cycle for each task in
+rotation. A newly recorded sensor failure cycle takes priority. The retained
+slot holds the latest failure and can be overwritten by another failure.
+The sensor cycle number matches the sensor feedback sequence.
+
 ### F103 calculated PID output (EVENT 10)
 
 On a connected link in F103 position-PID PWM control, a 60-byte EVENT 10
