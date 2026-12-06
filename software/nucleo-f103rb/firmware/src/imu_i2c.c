@@ -9,8 +9,9 @@
 #define GPIO_OPEN_DRAIN_2MHZ 0x6U
 #define GPIO_AF_OPEN_DRAIN_2MHZ 0xEU
 
-/* Below the 88–100 kHz repeated-START erratum range (ST ES096 §2.8.5). */
-#define I2C_BUS_HZ 80000U
+/* MPU-6050 supports I2C Fast-mode, which also avoids ST ES096 §2.8.5. */
+#define I2C_FAST_MAX_HZ 400000U
+#define I2C_FAST_RISE_NS 300U
 #define I2C_FLAG_TIMEOUT_US 1000U
 #define I2C_TRANSFER_TIMEOUT_US 10000U
 #define I2C_RECOVERY_EDGE_TIMEOUT_US 250U
@@ -18,24 +19,19 @@
 #define I2C_BUS_CLEAR_MAX_PULSES 9U
 #define I2C_OAR1_REQUIRED_BIT (1U << 14U)
 #define I2C_ERROR_FLAGS (I2C_SR1_BERR | I2C_SR1_ARLO | I2C_SR1_AF | I2C_SR1_OVR | I2C_SR1_TIMEOUT)
-#define RX_DMA_FLAGS (DMA_ISR_TCIF7 | DMA_ISR_TEIF7)
-#define RX_DMA_ERROR_DETAIL 0x80U
 
 #ifdef IMU_I2C_TEST
 /* Mock the hardware side effects of SR2/DR access and the clock in host tests. */
 uint32_t imu_i2c_test_cycles(void);
-uint32_t imu_i2c_test_irq_cycles(void);
 uint32_t imu_i2c_test_read_sr2(void);
 uint8_t imu_i2c_test_read_dr(void);
 void imu_i2c_test_write_dr(uint8_t value);
 #define i2c_cycles() imu_i2c_test_cycles()
-#define i2c_irq_cycles() imu_i2c_test_irq_cycles()
 #define read_sr2() imu_i2c_test_read_sr2()
 #define read_dr() imu_i2c_test_read_dr()
 #define write_dr(value) imu_i2c_test_write_dr(value)
 #else
 #define i2c_cycles() (DWT->CYCCNT)
-#define i2c_irq_cycles() (DWT->CYCCNT)
 #define read_sr2() (I2C1->SR2)
 #define read_dr() ((uint8_t)I2C1->DR)
 #define write_dr(value) (I2C1->DR = (value))
@@ -58,7 +54,6 @@ enum { FAIL_STAGE_TIMEOUT = 1, FAIL_TRANSFER_TIMEOUT, FAIL_HW, FAIL_BUS_RECOVERY
 
 static imu_i2c_failure_t last_failure;
 static uint8_t operation, register_address;
-static volatile uint32_t rx_dma_events, rx_dma_end_cycles;
 
 static bool record_failure(uint8_t stage, uint8_t reason, uint32_t transfer_cycles,
                            uint32_t stage_cycles, uint16_t sr1, uint8_t detail)
@@ -162,31 +157,6 @@ static void reset_peripheral(void)
     I2C1->CR1 = 0U;
 }
 
-static void stop_rx_dma(void)
-{
-    I2C1->CR2 &= ~(I2C_CR2_DMAEN | I2C_CR2_LAST);
-    DMA1_Channel7->CCR &= ~DMA_CCR_EN;
-    DMA1->IFCR = DMA_IFCR_CGIF7;
-    __DMB();
-}
-
-static void service_rx_dma(void)
-{
-    const uint32_t events = DMA1->ISR & RX_DMA_FLAGS;
-    if (!events) return;
-
-    rx_dma_end_cycles = i2c_irq_cycles();
-    if (events == DMA_ISR_TCIF7) I2C1->CR1 |= I2C_CR1_STOP;
-    stop_rx_dma();
-    rx_dma_events = events;
-}
-
-void DMA1_Channel7_IRQHandler(void)
-{
-    /* Finish the bus transaction even if sensor_task has been preempted. */
-    service_rx_dma();
-}
-
 bool imu_i2c_init(void)
 {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -194,12 +164,6 @@ bool imu_i2c_init(void)
     RCC->APB2ENR |= RCC_APB2ENR_IOPBEN;
     RCC->APB1ENR |= RCC_APB1ENR_I2C1EN;
     (void)RCC->APB1ENR;
-    RCC->AHBENR |= RCC_AHBENR_DMA1EN;
-    (void)RCC->AHBENR;
-    stop_rx_dma();
-    NVIC_ClearPendingIRQ(DMA1_Channel7_IRQn);
-    NVIC_SetPriority(DMA1_Channel7_IRQn, 5U);
-    NVIC_EnableIRQ(DMA1_Channel7_IRQn);
 
     I2C1->CR1 = 0U;
     GPIOB->BSRR = SCL_PIN | SDA_PIN;
@@ -223,8 +187,12 @@ bool imu_i2c_init(void)
     const uint32_t apb1_mhz = apb1_hz / 1000000U;
     I2C1->CR2 = apb1_mhz;
     I2C1->OAR1 = I2C_OAR1_REQUIRED_BIT;
-    I2C1->CCR = apb1_hz / (2U * I2C_BUS_HZ);
-    I2C1->TRISE = apb1_mhz + 1U;
+    /* Fast-mode with DUTY=0: tLOW/tHIGH=2. Round the divider up to stay
+     * within the bus limit. At APB1=32 MHz, CCR=27 gives about 395 kHz. */
+    const uint32_t divisor = 3U * I2C_FAST_MAX_HZ;
+    const uint32_t ccr = (apb1_hz + divisor - 1U) / divisor;
+    I2C1->CCR = I2C_CCR_FS | ccr;
+    I2C1->TRISE = (apb1_mhz * I2C_FAST_RISE_NS) / 1000U + 1U;
     I2C1->CR1 = I2C_CR1_PE;
     return true;
 }
@@ -271,11 +239,6 @@ static bool finish_transfer(uint32_t started, uint8_t stage)
 
 static bool abort_transfer(void)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
-    stop_rx_dma();
-    __set_PRIMASK(primask);
-
     /* Release an owned transfer if possible. A stuck START or bus error
      * still gets SWRST; the next IMU probe also recovers the physical lines. */
     if ((read_sr2() & I2C_SR2_MSL) && !(I2C1->CR1 & I2C_CR1_START)) {
@@ -337,66 +300,33 @@ static bool receive_one(uint8_t *data, uint32_t started)
 
 static bool receive_multiple(uint8_t *data, size_t length, uint32_t started)
 {
-    /* I2C1_RX uses DMA1 CH7. CH6 is permanently assigned to USART2 RX.
-     * Arm byte-sized receive DMA before clearing ADDR. LAST makes I2C
-     * NACK the final byte automatically (ST AN2824, master receiver). */
-    rx_dma_events = 0U;
-    DMA1->IFCR = DMA_IFCR_CGIF7;
-    DMA1_Channel7->CPAR = (uintptr_t)&I2C1->DR;
-    DMA1_Channel7->CMAR = (uintptr_t)data;
-    DMA1_Channel7->CNDTR = (uint32_t)length;
-    DMA1_Channel7->CCR = DMA_CCR_MINC | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
-    I2C1->CR2 |= I2C_CR2_DMAEN | I2C_CR2_LAST;
     clear_address();
-
-    uint32_t remaining = (uint32_t)length;
-    uint32_t last_progress = i2c_cycles();
-    for (;;) {
-        const uint32_t now = i2c_cycles();
-        const uint32_t events = rx_dma_events;
-        const uint16_t status = (uint16_t)I2C1->SR1;
-        if ((status & I2C_ERROR_FLAGS) || (events & DMA_ISR_TEIF7)) {
-            const uint8_t detail = (events & DMA_ISR_TEIF7) ? RX_DMA_ERROR_DETAIL : 0U;
-            return record_failure(STAGE_RECEIVE, FAIL_HW, now - started, now - last_progress,
-                                  status, detail);
-        }
-        if (events & DMA_ISR_TCIF7) {
-            /* Time data completion at the IRQ, before the task resumes. */
-            const uint32_t elapsed = rx_dma_end_cycles - started;
-            if (elapsed >= us_to_cycles(I2C_TRANSFER_TIMEOUT_US))
-                return record_failure(STAGE_RECEIVE, FAIL_TRANSFER_TIMEOUT, elapsed,
-                                      now - last_progress, status, 0U);
-            return !(I2C1->CR1 & I2C_CR1_STOP) || finish_transfer(started, STAGE_STOP);
-        }
-        const uint32_t pending = DMA1_Channel7->CNDTR;
-        if (pending != remaining) {
-            remaining = pending;
-            last_progress = now;
-        }
-        const bool transfer_expired = now - started >= us_to_cycles(I2C_TRANSFER_TIMEOUT_US);
-        if (!transfer_expired && now - last_progress < us_to_cycles(I2C_FLAG_TIMEOUT_US)) continue;
-
-        /* A pending IRQ or a byte received at the deadline can change the
-         * result. Recheck before disarming the DMA and releasing the buffer. */
-        const uint32_t primask = __get_PRIMASK();
-        __disable_irq();
-        service_rx_dma();
-        const bool activity = rx_dma_events || DMA1_Channel7->CNDTR != remaining;
-        const uint16_t final_status = (uint16_t)I2C1->SR1;
-        if (!activity) stop_rx_dma();
-        __set_PRIMASK(primask);
-        if (activity) continue;
-
-        uint8_t reason = transfer_expired ? FAIL_TRANSFER_TIMEOUT : FAIL_STAGE_TIMEOUT;
-        if (final_status & I2C_ERROR_FLAGS) reason = FAIL_HW;
-        return record_failure(STAGE_RECEIVE, reason, now - started, now - last_progress,
-                              final_status, 0U);
+    while (length > 3U) {
+        /* BTF holds SCL low while both receive registers are full. This
+         * tolerates preemption between the polling iterations. */
+        if (!wait_event(I2C_SR1_BTF, started, STAGE_RECEIVE)) return false;
+        *data++ = read_dr();
+        --length;
     }
+    if (!wait_event(I2C_SR1_BTF, started, STAGE_RECEIVE)) return false;
+
+    /* ST ES096 §2.8.2: mask IRQs across the final BTF/STOP sequence. */
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    I2C1->CR1 &= ~I2C_CR1_ACK;
+    *data++ = read_dr();
+    I2C1->CR1 |= I2C_CR1_STOP;
+    *data++ = read_dr();
+    __set_PRIMASK(primask);
+
+    if (!wait_event(I2C_SR1_RXNE, started, STAGE_LAST_BYTE)) return false;
+    *data = read_dr();
+    return true;
 }
 
 bool imu_i2c_read(uint8_t address, uint8_t reg, uint8_t *data, size_t length)
 {
-    if (!data || (length != 1U && length < 3U) || length > UINT16_MAX) return false;
+    if (!data || (length != 1U && length < 3U)) return false;
 
     const uint32_t started = i2c_cycles();
     operation = OP_READ;
@@ -405,6 +335,8 @@ bool imu_i2c_read(uint8_t address, uint8_t reg, uint8_t *data, size_t length)
     if (length > 1U) I2C1->CR1 |= I2C_CR1_ACK;
     if (!address_device((uint8_t)((address << 1U) | 1U), started)) return abort_transfer();
 
-    if (length > 1U) return receive_multiple(data, length, started) || abort_transfer();
-    return (receive_one(data, started) && finish_transfer(started, STAGE_STOP)) || abort_transfer();
+    const bool received = length == 1U ? receive_one(data, started) :
+                                        receive_multiple(data, length, started);
+    if (!received || !finish_transfer(started, STAGE_STOP)) return abort_transfer();
+    return true;
 }

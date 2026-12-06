@@ -22,7 +22,7 @@ from UART Overrun/Framing/Noise/Parity flags. Do not interpret error-events per
 DMA byte as corrupted byte count, bit error rate or packet failure rate.
 USART2 circular mode uses DMA1 Channel6. Its RX bytes are DMA progress observed
 by the host task, including later discarded bytes; rx_irq counts UART error
-events only. Its ISR timing aggregates USART2 and DMA6 half/full/error handlers.
+events only. ISR timing includes USART2 and both DMA channels.
 RX peak is task-observed backlog (capped at capacity), not an exact historical
 hardware high-water mark. Overflows count detected DMA overwrite events, not
 lost bytes. UART errors keep their existing dedicated flag counters. All six
@@ -217,7 +217,8 @@ order. Sequence and uptime match the three motor frames. Raw scale is MPU-6050
 at +/-2 g (16384 LSB/g) and +/-250 deg/s (131 LSB/(deg/s)); temperature in
 degrees C is raw/340 + 36.53. When the IMU is absent or a read fails, valid=0
 and all raw fields are zero; motor feedback remains available. The IMU uses hardware
-I2C1 at 80 kHz on PB6=SCL and PB7=SDA with external 3.3 V pull-ups. AD0 is low
+I2C1 Fast-mode at approximately 395 kHz (32 MHz APB1, CCR=27, DUTY=0)
+on PB6=SCL and PB7=SDA with external 3.3 V pull-ups. AD0 is low
 for address 0x68. The sensor task retries initialization about one second
 after a failure.
 
@@ -233,8 +234,7 @@ I2C diagnostics). If a failure has occurred, IMU_FEEDBACK appends 29 bytes:
 failure sequence, failure MCU uptime (zero before scheduler start), transfer
 elapsed and stage elapsed in microseconds (four u32 LE); SR1, SR2, CR1 and
 PB6/PB7 pin levels (four u16 LE); operation, stage, reason, MPU register and
-detail (five u8). Detail is the observed byte for a WHO_AM_I mismatch, or
-`0x80` for a DMA transfer error at receive stage (10), reason 3. The
+detail (five u8). Detail is the observed byte for a WHO_AM_I mismatch. The
 most recent failure is captured before I2C recovery and retained across valid
 samples. Without a failure, the reply remains 24 bytes.
 
@@ -516,6 +516,7 @@ continues to contain original encoder readings; PC applies its own one-time
 snapshot normalization. Mode0 and direct PWM are unchanged. A missing offset
 blocks PWM PID arming and produces stop reason15 CALIBRATION if a PID cycle
 is attempted. Use the matching PC CLI to prevent mixed-reference startup.
+
 
 ### F103 calculated PID output (EVENT 10)
 

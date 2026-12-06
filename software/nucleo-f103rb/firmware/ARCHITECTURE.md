@@ -14,9 +14,9 @@ The FSM is owned by `host_protocol_task`; there is no separate FSM task.
 ## Host receive sequence
 
 DMA1 Channel6 continuously copies USART2 DR bytes to a 1024-byte circular buffer.
-`USART2_IRQHandler` handles receive errors only; RXNEIE and IDLEIE stay disabled.
+`USART2_IRQHandler` handles RX errors and final TX completion. RXNEIE and IDLEIE stay disabled.
 `DMA1_Channel6_IRQHandler` handles half/full boundaries and transfer errors.
-Neither ISR parses protocol frames or calls a FreeRTOS API. Short packets are
+No ISR parses protocol frames. Short packets are
 visible immediately through task-side CNDTR polling without waiting for a DMA IRQ.
 `host_protocol_task` consumes the buffer through `host_uart_try_read`, then
 sleeps for 2 ms. Each receive pass is bounded to 128 bytes, two delimited frames,
@@ -30,8 +30,9 @@ retry snapshot. Normal reads never mask an IRQ. It rechecks overwrite after
 copying a byte, so preemption cannot silently publish an overwritten candidate.
 On overwrite or UART/DMA error, the driver reports discontinuity, and task-side
 resynchronization discards through the next zero delimiter. Error recovery
-briefly guards only USART2/DMA6 while restarting the peripheral. TX remains the
-bounded polling implementation in `host_uart.c`. See `HOST_LINK.md` for limits.
+briefly guards USART2/DMA6 while restarting RX. `host_uart.c` uses DMA1
+Channel7 for TX and waits for the USART wire-complete IRQ. The IMU uses
+I2C1 polling. See `HOST_LINK.md` for limits.
 
 ## Host heartbeat and timeouts
 
@@ -112,7 +113,7 @@ No new task, HAL/RS485 DE layer, pin, baud, clock or FSM change is introduced.
 DMA replaces per-byte USART1 RX interrupts, not all interrupts. The active
 handlers are USART1 IDLE/error, DMA1 Channel4 TX completion/error and DMA1
 Channel5 RX full/error. USART1 RXNEIE stays disabled. USART2 uses circular RX
-DMA1 Channel6 plus an error IRQ, and bounded polling TX. Both UARTs retain the
+DMA1 Channel6 and DMA1 Channel7 TX. Both UARTs retain the
 interrupts needed by their DMA/error handling, with no per-byte RXNE interrupt.
 Upstream submodules remain unmodified; the G4 HAL source is excluded by CMake.
 Diagnostic snapshots directly read uart_diagnostics storage, not UART-driver

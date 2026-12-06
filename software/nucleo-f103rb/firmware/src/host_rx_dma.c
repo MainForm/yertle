@@ -1,4 +1,6 @@
 #include "host_rx_dma.h"
+#include "host_tx_dma.h"
+#include "FreeRTOS.h"
 #include <stddef.h>
 #include "stm32f1xx.h"
 #include "uart_diagnostics.h"
@@ -58,7 +60,7 @@ static void pause_rx(void)
     failed = true;
 }
 
-/* IRQs remain for hardware errors only. DMA reads every normal DR byte.
+/* The shared IRQ handles RX errors and TX completion. DMA reads normal RX bytes.
  * Do not enable IDLEIE: polling CNDTR also sees short/partial bursts, and avoids
  * the F1 SR/DR IDLE-clear sequence competing with DMA for a new byte. */
 void USART2_IRQHandler(void)
@@ -72,6 +74,7 @@ void USART2_IRQHandler(void)
         ++stats->rx_errors;
         uart_diagnostics_rx_error(stats, status, byte);
     }
+    host_uart_tx_irq(status);
     uart_isr_timing_finish(stats, started);
 }
 
@@ -127,7 +130,7 @@ void host_rx_dma_init(void)
     stats = uart_diagnostics_port(1U);
     uart_isr_timing_init(stats);
     RCC->AHBENR |= RCC_AHBENR_DMA1EN;
-    NVIC_SetPriority(USART2_IRQn, 5U);
+    NVIC_SetPriority(USART2_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY);
     NVIC_SetPriority(DMA1_Channel6_IRQn, 5U);
     host_transport_rx_dma_mode(HOST_RX_DMA_CAPACITY);
     resync = false;

@@ -102,7 +102,7 @@ check_path(register_mode_off_verify host_protocol_task process_host_rx handle_fr
     read_register_locked read_register_timed motor_uart_read_frame read_byte)
 
 check_path(host_pid_telemetry host_protocol_task report_host_state service_pid_detail send_frame send_frame_sequence
-    host_uart_write_bytes wait_tx_flag)
+    host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
 
 math(EXPR stack_bytes "${actuator_multiplier} * ${CMAKE_MATCH_1} * 4")
 set(actuator_verify actuator_task motor_control_service)
@@ -129,8 +129,7 @@ set(imu_recovery sensor_task imu_device_init imu_i2c_init recover_lines)
 check_path(imu_bus_clear ${imu_recovery} clear_stuck_sda wait_pin us_to_cycles)
 check_path(imu_busy_workaround ${imu_recovery} apply_busy_erratum_workaround wait_pin us_to_cycles)
 check_path(imu_probe sensor_task imu_device_init imu_i2c_read select_register address_device wait_event wait_status us_to_cycles)
-check_path(imu_sample sensor_task imu_device_read imu_i2c_read receive_multiple finish_transfer wait_status record_failure)
-check_path(imu_sample_dma_deadline sensor_task imu_device_read imu_i2c_read receive_multiple service_rx_dma stop_rx_dma)
+check_path(imu_sample sensor_task imu_device_read imu_i2c_read receive_multiple wait_event wait_status record_failure)
 
 check_path(optical_init_read sensor_task pmw3901_device_init check_id read_spi
     pmw3901_spi_read exchange wait_flag capture_failure)
@@ -140,7 +139,7 @@ check_path(optical_burst sensor_task pmw3901_device_service read_spi
     pmw3901_spi_read exchange wait_flag)
 
 set(stack_bytes ${host_stack_bytes})
-check_path(host_optical_reply host_protocol_task process_host_rx handle_frame send_frame send_frame_sequence host_uart_write_bytes wait_tx_flag)
+check_path(host_optical_reply host_protocol_task process_host_rx handle_frame send_frame send_frame_sequence host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
 
 set(stack_bytes ${sensor_stack_bytes})
 check_path(feedback_failure_capture sensor_task motor_device_read_feedback read_sync_block
@@ -148,17 +147,17 @@ check_path(feedback_failure_capture sensor_task motor_device_read_feedback read_
 set(stack_bytes ${host_stack_bytes})
 check_path(host_uart_failure_reply host_protocol_task process_host_rx handle_frame
     uart_diagnostics_send_motor_buses send_diagnostic_frame send_frame send_frame_sequence
-    host_uart_write_bytes wait_tx_flag)
+    host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
 
 set(stack_bytes ${sensor_stack_bytes})
 check_path(optical_failure_capture sensor_task pmw3901_device_service check_id read_spi
     pmw3901_spi_read exchange wait_flag capture_failure)
 set(stack_bytes ${host_stack_bytes})
 check_path(host_spi_failure_reply host_protocol_task process_host_rx handle_frame
- pmw3901_spi_send_diagnostics send_diagnostic_frame send_frame send_frame_sequence host_uart_write_bytes wait_tx_flag)
+ pmw3901_spi_send_diagnostics send_diagnostic_frame send_frame send_frame_sequence host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
 
 set(stack_bytes ${host_stack_bytes})
-check_path(host_automatic_spi host_protocol_task report_host_state service_optical_failure send_frame send_frame_sequence host_uart_write_bytes wait_tx_flag)
+check_path(host_automatic_spi host_protocol_task report_host_state service_optical_failure send_frame send_frame_sequence host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
 set(stack_bytes ${sensor_stack_bytes})
 check_path(optical_budget_end sensor_task pmw3901_device_init check_id read_spi
     pmw3901_spi_call_end capture_failure)
@@ -168,7 +167,8 @@ if(NOT linker_source MATCHES "_Min_Stack_Size = (0x[0-9a-fA-F]+);")
     message(FATAL_ERROR "Cannot determine startup stack reservation")
 endif()
 math(EXPR stack_bytes "${CMAKE_MATCH_1}")
-check_path(imu_dma_irq DMA1_Channel7_IRQHandler service_rx_dma stop_rx_dma)
+check_path(host_tx_dma_irq DMA1_Channel7_IRQHandler take_dma_result disable_tx_dma clear_tx_dma_flags)
+check_path(host_tx_wire_irq USART2_IRQHandler host_uart_tx_irq notify_tx_owner)
 check_path(optical_startup_read main pmw3901_device_init check_id read_spi
     pmw3901_spi_read exchange wait_flag capture_failure)
 check_path(optical_startup_write main pmw3901_device_init write_spi

@@ -69,7 +69,7 @@ add_executable(firmware_host_rx_dma_test host_rx_dma_test.c
     ../../firmware/src/host_uart.c ../../firmware/src/host_rx_dma.c
     ../../firmware/src/uart_diagnostics.c)
 target_include_directories(firmware_host_rx_dma_test PRIVATE . ../../firmware/include)
-target_compile_definitions(firmware_host_rx_dma_test PRIVATE HOST_RX_DMA_TEST=1)
+target_compile_definitions(firmware_host_rx_dma_test PRIVATE HOST_RX_DMA_TEST=1 HOST_TX_DMA_TEST=1)
 if(MSVC)
     target_compile_options(firmware_host_rx_dma_test PRIVATE /W4 /WX /UNDEBUG /utf-8)
 else()
@@ -141,7 +141,7 @@ target_include_directories(pmw3901_wire_test PRIVATE ../../firmware/include)
 add_test(NAME pmw3901_wire_layout COMMAND pmw3901_wire_test)
 
 add_executable(firmware_timeout_boundary_test timeout_boundary_test.c
-    ../../firmware/src/motor_uart.c ../../firmware/src/host_uart.c)
+    ../../firmware/src/motor_uart.c)
 target_include_directories(firmware_timeout_boundary_test PRIVATE . ../../firmware/include)
 target_compile_definitions(firmware_timeout_boundary_test PRIVATE DMA_DRIVER_TEST=1)
 if(MSVC)

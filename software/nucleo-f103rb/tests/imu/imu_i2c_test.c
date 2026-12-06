@@ -11,8 +11,6 @@ GPIO_Type gpiob;
 RCC_Type rcc;
 Debug_Type debug;
 DWT_Type dwt;
-DMA_Type dma;
-DMA_Channel_Type dma_channel7;
 uint32_t SystemCoreClock = 64000000U;
 
 #define SCL (1U << 6)
@@ -25,53 +23,11 @@ static unsigned sda_release_after_pulses;
 static bool read_address, expect_register, recovering, hold_sda, hold_scl;
 static bool suppress_start, nack_address, suppress_receive;
 static uint32_t poll_step_us = 1U;
-static bool dma_irq_enabled, dma_error;
-static unsigned dma_completions;
-static uint32_t next_dma_byte;
-static uint32_t pause_before_dma_irq_us, pause_after_dma_irq_us;
 
 uint32_t board_apb1_clock_hz(void) { return 32000000U; }
 uint32_t __get_PRIMASK(void) { return primask; }
 void __disable_irq(void) { primask = 1U; }
 void __set_PRIMASK(uint32_t value) { primask = value; }
-uint32_t imu_i2c_test_irq_cycles(void) { return cycles; }
-void NVIC_ClearPendingIRQ(int irq) { assert(irq == DMA1_Channel7_IRQn); }
-void NVIC_SetPriority(int irq, uint32_t priority) { assert(irq == DMA1_Channel7_IRQn && priority == 5U); }
-void NVIC_EnableIRQ(int irq) { assert(irq == DMA1_Channel7_IRQn); dma_irq_enabled = true; }
-
-static void simulate_dma(void)
-{
-    if (dma.IFCR & DMA_IFCR_CGIF7) dma.ISR &= ~(DMA_ISR_TCIF7 | DMA_ISR_TEIF7);
-    dma.IFCR = 0U;
-    if (!(dma_channel7.CCR & DMA_CCR_EN) || !(i2c.SR1 & I2C_SR1_RXNE)) return;
-    if ((int32_t)(cycles - next_dma_byte) < 0) return;
-
-    assert(dma_irq_enabled && (rcc.AHBENR & RCC_AHBENR_DMA1EN));
-    assert(dma_channel7.CPAR == (uintptr_t)&i2c.DR);
-    assert((i2c.CR2 & (I2C_CR2_DMAEN | I2C_CR2_LAST)) == (I2C_CR2_DMAEN | I2C_CR2_LAST));
-    assert(dma_channel7.CCR == (DMA_CCR_EN | DMA_CCR_MINC | DMA_CCR_TCIE | DMA_CCR_TEIE));
-    uint8_t *const destination = (uint8_t *)dma_channel7.CMAR;
-    destination[received] = registers[selected_register + received];
-    ++received;
-    --dma_channel7.CNDTR;
-    next_dma_byte = cycles + 113U * 64U; /* A byte plus ACK at 80 kHz. */
-    if (dma_error) dma.ISR = DMA_ISR_TEIF7;
-    else if (dma_channel7.CNDTR == 0U) {
-        i2c.SR1 &= ~(I2C_SR1_RXNE | I2C_SR1_BTF);
-        dma.ISR = DMA_ISR_TCIF7;
-    }
-    if (!(dma.ISR & (DMA_ISR_TCIF7 | DMA_ISR_TEIF7))) return;
-
-    assert(!primask);
-    cycles += pause_before_dma_irq_us * 64U;
-    DMA1_Channel7_IRQHandler();
-    assert(!(dma_channel7.CCR & DMA_CCR_EN));
-    if (!dma_error) {
-        assert(i2c.CR1 & I2C_CR1_STOP);
-        ++dma_completions;
-    }
-    cycles += pause_after_dma_irq_us * 64U;
-}
 
 uint32_t imu_i2c_test_cycles(void)
 {
@@ -96,7 +52,6 @@ uint32_t imu_i2c_test_cycles(void)
         i2c.SR2 = I2C_SR2_BUSY | I2C_SR2_MSL;
         ++starts;
     }
-    simulate_dma();
     if ((i2c.CR1 & I2C_CR1_STOP) && !primask) {
         i2c.CR1 &= ~I2C_CR1_STOP;
         i2c.SR2 = 0U;
@@ -110,12 +65,7 @@ uint32_t imu_i2c_test_read_sr2(void)
     if (i2c.SR1 & I2C_SR1_ADDR) {
         if (read_address && selected_register == 0x75U)
             assert(primask && !(i2c.CR1 & I2C_CR1_ACK) && !(i2c.CR1 & I2C_CR1_STOP));
-        if (read_address && selected_register == 0x3BU) {
-            assert(i2c.CR1 & I2C_CR1_ACK);
-            assert(dma_channel7.CCR & DMA_CCR_EN);
-            assert(dma_channel7.CNDTR == 14U);
-            next_dma_byte = cycles + 113U * 64U;
-        }
+        if (read_address && selected_register == 0x3BU) assert(i2c.CR1 & I2C_CR1_ACK);
         i2c.SR1 = read_address && !suppress_receive ?
                   (I2C_SR1_RXNE | I2C_SR1_BTF) : 0U;
     }
@@ -144,16 +94,14 @@ void imu_i2c_test_write_dr(uint8_t value)
 
 uint8_t imu_i2c_test_read_dr(void)
 {
-    assert(read_address && selected_register == 0x75U);
-    assert(!(dma_channel7.CCR & DMA_CCR_EN));
+    assert(read_address);
+    if (selected_register == 0x3BU) {
+        if (received < 11U) assert(i2c.CR1 & I2C_CR1_ACK);
+        if (received == 11U) assert(primask && !(i2c.CR1 & (I2C_CR1_ACK | I2C_CR1_STOP)));
+        if (received == 12U) assert(primask && (i2c.CR1 & I2C_CR1_STOP));
+        if (received == 13U) assert(!primask && !(i2c.CR1 & I2C_CR1_ACK));
+    }
     return registers[selected_register + received++];
-}
-
-static void assert_dma_stopped(void)
-{
-    assert(!(dma_channel7.CCR & DMA_CCR_EN));
-    assert(!(i2c.CR2 & (I2C_CR2_DMAEN | I2C_CR2_LAST)));
-    assert(!primask);
 }
 
 static bool initialize(imu_device_t *device)
@@ -172,7 +120,7 @@ int main(void)
     assert(initialize(&device) && device.ready);
     assert(gpio_scl_low_writes == 1U); /* Only the ES096 idle-bus transition. */
     assert(gpiob.CRL == 0xEEABCDEFU && (rcc.APB1ENR & RCC_APB1ENR_I2C1EN));
-    assert(i2c.CR2 == 32U && i2c.CCR == 200U && i2c.TRISE == 33U);
+    assert(i2c.CR2 == 32U && i2c.CCR == (I2C_CCR_FS | 27U) && i2c.TRISE == 10U);
     assert(starts == 7U && stops == 6U && writes == 5U && !primask);
     assert(registers[0x6B] == 1U && registers[0x1A] == 3U && registers[0x19] == 9U);
     assert(registers[0x1B] == 0U && registers[0x1C] == 0U);
@@ -182,16 +130,12 @@ int main(void)
     imu_raw_sample_t sample = {0};
     imu_device_t uninitialized_device = {0};
     assert(!uninitialized_device.ready && !imu_device_read(&uninitialized_device, &sample));
-    uint32_t begin = cycles;
     assert(imu_device_read(&device, &sample));
-    assert(cycles - begin > 1000U * 64U && cycles - begin < 2000U * 64U);
     assert(starts == 9U && stops == 7U && received == 14U && !primask);
-    assert(dma_completions == 1U);
-    assert_dma_stopped();
     assert(sample.accel_x == 16384 && sample.accel_y == -2 && sample.accel_z == 3);
     assert(sample.temperature == -32768 && sample.gyro_x == 5 && sample.gyro_y == -6 && sample.gyro_z == 7);
 
-    begin = cycles;
+    uint32_t begin = cycles;
     suppress_receive = true;
     assert(!imu_device_read(&device, &sample) && !device.ready);
     assert(sample.gyro_z == 7 && i2c.CR1 == 0U && !primask);
@@ -199,7 +143,6 @@ int main(void)
     assert(device.failure.sequence == 1U && device.failure.reg == 0x3BU);
     assert(device.failure.operation == 2U && device.failure.stage == 10U &&
            device.failure.reason == 1U && device.failure.stage_us >= 1000U);
-    assert_dma_stopped();
     suppress_receive = false;
     assert(initialize(&device) && imu_device_read(&device, &sample));
 
@@ -254,34 +197,6 @@ int main(void)
     assert(cycles - begin >= 250U * 64U && cycles - begin < 300U * 64U);
     hold_scl = hold_sda = false;
     assert(initialize(&device) && device.ready && imu_device_read(&device, &sample));
-
-    /* A completed transfer remains valid if the task resumes after 10 ms. */
-    const uint32_t saved_failure = device.failure.sequence;
-    pause_after_dma_irq_us = 11000U;
-    begin = cycles;
-    assert(imu_device_read(&device, &sample) && sample.gyro_z == 7);
-    assert(cycles - begin >= 10000U * 64U && device.failure.sequence == saved_failure);
-    assert_dma_stopped();
-    pause_after_dma_irq_us = 0U;
-
-    /* DMA completion first observed after the cap still fails. */
-    pause_before_dma_irq_us = 11000U;
-    assert(!imu_device_read(&device, &sample) && !device.ready);
-    assert(device.failure.stage == 10U && device.failure.reason == 2U &&
-           device.failure.transfer_us >= 10000U);
-    assert_dma_stopped();
-    pause_before_dma_irq_us = 0U;
-    assert(initialize(&device));
-
-    /* A partial DMA transfer must never overwrite the published sample. */
-    dma_error = true;
-    registers[0x3B] = 0U;
-    assert(!imu_device_read(&device, &sample) && !device.ready);
-    assert(sample.accel_x == 16384 && device.failure.stage == 10U &&
-           device.failure.reason == 3U && device.failure.detail == 0x80U);
-    assert_dma_stopped();
-    dma_error = false;
-    assert(initialize(&device) && imu_device_read(&device, &sample) && sample.accel_x == 0);
-    puts("IMU I2C1 setup, DMA receive, register data, deadlines and recovery passed");
+    puts("IMU I2C1 setup, receive sequences, register data, deadlines and recovery passed");
     return 0;
 }

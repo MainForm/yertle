@@ -4,15 +4,13 @@
 #include "motor_uart.h"
 #include "motor_dma.h"
 #include "motor_failure.h"
-#include "host_uart.h"
-#include "host_rx_dma.h"
 #include "FreeRTOS.h"
 #include "task.h"
 DWT_Type test_dwt;CoreDebug_Type test_debug;
 USART_Type test_usart,test_usart2;
 GPIO_Type test_gpio;RCC_Type test_rcc;
 uint32_t SystemCoreClock=64000000U;
-enum scenario { TX_EDGE, RX_EDGE, HOST_TXE_EDGE, HOST_TC_EDGE, SILENT, RX_ERROR_EDGE };
+enum scenario { TX_EDGE, RX_EDGE, SILENT, RX_ERROR_EDGE };
 static enum scenario scenario;
 static unsigned tick,reads,timeouts,failures,consumed,tx_checks;
 static bool done,stopped,rx_ready,rx_failed;
@@ -23,14 +21,11 @@ uint32_t xTaskGetTickCount(void){
         if(scenario==TX_EDGE)done=true;
         if(scenario==RX_EDGE||scenario==RX_ERROR_EDGE)rx_ready=true;
         if(scenario==RX_ERROR_EDGE)rx_failed=true;
-        if(scenario==HOST_TXE_EDGE||scenario==HOST_TC_EDGE)USART2->SR=USART_SR_TXE|USART_SR_TC;
     }
     return tick;
 }
 void vTaskDelay(uint32_t n){tick+=n;}
 uint32_t board_apb1_clock_hz(void){return 32000000U;}
-void host_rx_dma_init(void){}
-bool host_rx_dma_try_read(uint8_t *b,bool *d){(void)b;(void)d;return false;}
 void motor_dma_init(motor_bus_id_t b){(void)b;}
 bool motor_dma_start(motor_bus_id_t b,const uint8_t *p,size_t n){(void)b;(void)p;(void)n;return true;}
 bool motor_dma_tx_complete(motor_bus_id_t b){(void)b;++tx_checks;return done&&!rx_failed;}
@@ -63,8 +58,5 @@ int main(void){
         assert(!motor_uart_read_frame(bus,frame,sizeof frame,&size,5));assert(consumed==0&&failures==1);
         motor_uart_failure_end(bus);
     }
-    reset(HOST_TXE_EDGE);assert(host_uart_write_bytes(q,1));assert(!timeouts);
-    reset(HOST_TC_EDGE);USART2->SR=USART_SR_TXE;assert(host_uart_write_bytes(q,1));assert(!timeouts);
-    reset(SILENT);assert(!host_uart_write_bytes(q,1));assert(timeouts==1);
-    puts("PASS production UART deadline edges: USART1/3 TX+RX, USART2 TXE+TC; silence and DMA errors still fail without deadline renewal");
+    puts("PASS production motor UART deadline edges: USART1/3 TX+RX, silence and DMA errors");
 }

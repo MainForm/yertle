@@ -47,11 +47,12 @@ set at 50 Hz consumes about 12,000 byte/s in the F103-to-PC direction.
 USART2 now uses **DMA1 Channel6 circular RX with a 1024-byte buffer**. At
 continuous full-rate RX the buffer covers **10.24 ms**. RXNEIE and IDLEIE are
 disabled. The task polls CNDTR for partial bursts; half/full DMA interrupts
-maintain wrap bookkeeping, and the USART IRQ handles hardware errors only.
+maintain wrap bookkeeping. The USART IRQ handles RX errors and final TX completion.
 DMA does not depend on the task reading DR within a 10 us byte interval.
 Normal reads use a bounded lock-free producer snapshot and check that DMA did
 not overwrite the candidate while the task was preempted. Only hardware
-restart briefly guards the USART2/DMA6 IRQs; TX and diagnostic copies never do.
+restart briefly guards the USART2/DMA6 IRQs. TX setup and cleanup briefly hold
+the RTOS interrupt guard; normal transfer and diagnostic copies run with IRQs enabled.
 There is no hardware flow control. DMA alone does not guarantee sustained
 100,000-byte/s parsing: the host pass consumes at most 128 bytes / two frames /
 8 ms and then delays 2 ms. Diagnostic TX and higher-priority actuator work can
@@ -64,18 +65,21 @@ for wrap accounting. A delayed IRQ cannot reconstruct arbitrarily many wraps.
 On UART/DMA errors RX pauses, the task rearms it and discards through the next
 COBS delimiter. Overwritten data is also discarded with a parser discontinuity.
 Parser budget/overload behavior still needs review if sustained maximum RX is
-required. USART2 RX channel6 is independent of motor channels5/4; channel7 TX
-is unused and host TX stays polling. Task periods and timeouts are unchanged.
+required. TX uses DMA1 Channel7 while the host task blocks on an interrupt
+notification. A transfer completes on USART TC after the final stop bit.
+The existing 20 ms deadline includes both DMA and USART completion. The IMU's
+I2C1 RX remains bounded polling so that channel 7 is dedicated to USART2 TX.
 
 `GET_UART_STATS` now uses former reserved 0x8A words13..15 for host RX mode,
 capacity and DMA errors. USART2 rx_irq counts UART error events, not bytes;
-ISR profiling includes DMA6 half/full/error handlers. RX bytes and peak come
+ISR profiling includes DMA6 half/full/error and DMA7 TX completion/error. RX bytes and peak come
 from task-observed DMA progress/backlog. Rebuild either PC client to display
 capacity1024 and these semantics correctly.
 
 The DMA regression suite includes short bursts, repeated/pending/preempted
 wraps, overwrite before/during CPU copying, error pause/restart and delimiter
-resynchronization. USART2 DMA ISR bodies do not parse frames or use RTOS APIs.
+resynchronization. TX tests cover wire completion, deadline races, DMA errors,
+and simultaneous RX. TX IRQs only notify the host task.
 
 ## Verification and rollout
 

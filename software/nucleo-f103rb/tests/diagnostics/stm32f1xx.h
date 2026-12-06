@@ -62,13 +62,15 @@ extern DMA_Channel_Type test_dma2,test_dma3;
 extern RCC_Type test_rcc;
 extern DMA_Type test_dma;
 extern DMA_Channel_Type test_dma4, test_dma5;
-extern DMA_Channel_Type test_dma6;
+extern DMA_Channel_Type test_dma6, test_dma7;
 #define RCC (&test_rcc)
 #define DMA1 (&test_dma)
 #define DMA1_Channel4 (&test_dma4)
 #define DMA1_Channel5 (&test_dma5)
 #define DMA1_Channel6 (&test_dma6)
 #define DMA1_Channel6_IRQn 16U
+#define DMA1_Channel7 (&test_dma7)
+#define DMA1_Channel7_IRQn 17U
 #define DMA1_Channel4_IRQn 14U
 #define DMA1_Channel5_IRQn 15U
 #define USART_SR_IDLE (1U<<4)
@@ -82,6 +84,7 @@ extern DMA_Channel_Type test_dma6;
 #define USART_CR1_TE (1U<<3)
 #define USART_CR1_IDLEIE (1U<<4)
 #define USART_CR1_RXNEIE (1U<<5)
+#define USART_CR1_TCIE (1U<<6)
 #define USART_CR1_PEIE (1U<<8)
 #define USART_CR1_UE (1U<<13)
 #define DMA_CCR_EN 1U
@@ -103,6 +106,9 @@ extern DMA_Channel_Type test_dma6;
 #define DMA_ISR_HTIF6 (1U<<22)
 #define DMA_ISR_TEIF6 (1U<<23)
 #define DMA_IFCR_CGIF6 (1U<<20)
+#define DMA_IFCR_CGIF7 (1U<<24)
+#define DMA_ISR_TCIF7 (1U<<25)
+#define DMA_ISR_TEIF7 (1U<<27)
 #define RCC_AHBENR_DMA1EN 1U
 #define RCC_APB2ENR_IOPAEN (1U<<2)
 #define RCC_APB2ENR_USART1EN (1U<<14)
