@@ -14,5 +14,8 @@ void pwm_control_pid_output_tx_failed(void);
 bool pwm_control_pid_detail(uint8_t bytes[YPWM_PID_DETAIL_LENGTH]);
 void pwm_control_pid_detail_result(bool sent);
 bool pwm_control_stop_detail(uint8_t bytes[20]);
+#define YPWM_STOP_SNAPSHOT_LENGTH 64U
+bool pwm_control_stop_snapshot(uint8_t bytes[YPWM_STOP_SNAPSHOT_LENGTH]);
+void pwm_control_stop_snapshot_result(bool sent);
 bool pwm_control_pid_stats(uint8_t bytes[YPWM_PID_STATS_LENGTH]);
 #endif

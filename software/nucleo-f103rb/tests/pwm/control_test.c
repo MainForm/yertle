@@ -362,11 +362,18 @@ static void return_first_tests(void){
  assert(motor_control_submit_targets(&g)); motor_control_service();
  uint8_t trace[64];assert(pwm_control_pid_detail(trace));assert(trace[40]&64U);
 
+ uint8_t snap[YPWM_STOP_SNAPSHOT_LENGTH], saved[YPWM_STOP_SNAPSHOT_LENGTH];
+ while(pwm_control_stop_snapshot(snap)) pwm_control_stop_snapshot_result(true);
  /* Return path must permit 4.1V and fall back to OFF at 4.0V. */
  reset();ready(YPWM_ALL_MASK);feedback.motor[0].position=2100;feedback.motor[0].voltage=41;
  motor_control_stop(YPWM_REASON_RELEASE);motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  feedback.motor[0].voltage=40;advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_READY);
  assert(pwm_control_stop_detail(detail)&&detail[2]==5&&servo_torque_on==0);
+ assert(pwm_control_stop_snapshot(snap) && snap[0]==9 && snap[1]==2 && snap[2]==5);
+ memcpy(saved,snap,sizeof snap); pwm_control_stop_snapshot_result(false);
+ assert(pwm_control_stop_snapshot(snap) && memcmp(saved,snap,sizeof snap)==0);
+ for(unsigned part=0;part<3;++part){assert(pwm_control_stop_snapshot(snap)&&snap[3]==part);pwm_control_stop_snapshot_result(true);}
+ assert(!pwm_control_stop_snapshot(snap));
  /* Failed OFF attempts must not send PWM0 again and re-enable the servo. */
  reset();ready(YPWM_ALL_MASK);pwm_auto_enable=true;off_ok=false;
  motor_control_stop(YPWM_REASON_RELEASE);
@@ -382,6 +389,10 @@ static void return_first_tests(void){
  for(unsigned a=0;a<30&&phase()==MOTOR_CONTROL_STOPPING;++a){advance();motor_control_service();}
  assert(phase()==MOTOR_CONTROL_READY&&completed==1);
  assert(pwm_control_stop_detail(detail)&&detail[2]==7);
+ assert(pwm_control_stop_snapshot(snap)&&snap[0]==9&&snap[1]==2&&snap[2]==7&&snap[3]==0&&snap[4]==1&&snap[5]==1);
+ assert(ypwm_u16(snap+16)==2100 && ypwm_u16(snap+18)==52 && ypwm_u16(snap+20)>=500);
+ for(unsigned part=0;part<3;++part){assert(pwm_control_stop_snapshot(snap)&&snap[3]==part);pwm_control_stop_snapshot_result(true);}
+ assert(!pwm_control_stop_snapshot(snap));
  /* Read failures count once per 20ms, recover on a good sample. */
  reset();ready(YPWM_ALL_MASK);feedback.motor[0].position=2100;
  motor_control_stop(YPWM_REASON_SENSOR);const unsigned off_before=off_count;feedback_ok=false;

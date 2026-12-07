@@ -183,6 +183,7 @@ int main(void)
         motor_safe_stop_service(&attempt, tick, YERTLE_ALL_MOTORS_MASK, &test_stop_ops, NULL);
         assert(attempt.outcome == MOTOR_STOP_STALLED && attempt.off_confirmed);
         assert(attempt.last_progress_ms[stalled_id - 1U] == 0U);
+        assert(attempt.failure_motor == stalled_id && attempt.diagnostic_valid);
     }
     /* Already-centered motors remain healthy while another is progressing. */
     reset(); motor_safe_stop_t attempt;

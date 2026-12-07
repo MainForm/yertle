@@ -29,6 +29,11 @@ typedef struct {
     uint16_t best_error[YERTLE_MOTOR_COUNT];
     uint16_t max_error, unknown_torque;
     uint8_t settled, feedback_failures, send_failures;
+    uint8_t failure_motor;
+    bool diagnostic_valid;
+    uint32_t diagnostic_sample_ms;
+    int16_t diagnostic_position[YERTLE_MOTOR_COUNT];
+    uint8_t diagnostic_voltage[YERTLE_MOTOR_COUNT], diagnostic_temperature[YERTLE_MOTOR_COUNT];
     bool feedback_paused, off_started, off_confirmed;
 } motor_safe_stop_t;
 
@@ -48,6 +53,7 @@ typedef struct {
                                       uint32_t dt_ms);
     bool (*pause_return)(const void *mode);
     void (*before_off)(const void *mode);
+    void (*failure_snapshot)(const motor_safe_stop_t *stop, uint32_t now, const void *mode);
 } motor_safe_stop_ops_t;
 
 void motor_safe_stop_begin(motor_safe_stop_t *stop, uint32_t now, bool return_eligible);

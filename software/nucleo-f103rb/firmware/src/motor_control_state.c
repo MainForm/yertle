@@ -42,6 +42,42 @@ static bool return_reference_ready;
  * Existing EVENT envelope, no new command message or motor transaction. */
 static uint8_t stop_detail[20];static bool stop_detail_pending;
 static uint32_t stop_detail_ms;
+/* Failure details persist independently of coalescing v1 status updates. */
+static uint8_t stop_snapshot[3][YPWM_STOP_SNAPSHOT_LENGTH];
+static uint8_t stop_snapshot_next, stop_snapshot_count;
+static uint16_t stop_snapshot_dropped;
+bool pwm_control_stop_snapshot(uint8_t out[YPWM_STOP_SNAPSHOT_LENGTH]) {
+    taskENTER_CRITICAL(); bool ready=stop_snapshot_count != 0;
+    if (ready) memcpy(out, stop_snapshot[stop_snapshot_next], YPWM_STOP_SNAPSHOT_LENGTH);
+    taskEXIT_CRITICAL(); return ready;
+}
+void pwm_control_stop_snapshot_result(bool sent) {
+    if (!sent) return;
+    taskENTER_CRITICAL(); if (stop_snapshot_count) { ++stop_snapshot_next; --stop_snapshot_count; } taskEXIT_CRITICAL();
+}
+static uint16_t stop_saturate_ms(uint32_t value) { return value > 65535U ? 65535U : (uint16_t)value; }
+static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now, const void *mode) {
+    const control_context *s=mode;
+    taskENTER_CRITICAL();
+    if (stop_snapshot_count) { if (stop_snapshot_dropped != UINT16_MAX) ++stop_snapshot_dropped; taskEXIT_CRITICAL(); return; }
+    for (unsigned part=0; part<3; ++part) {
+        uint8_t *b=stop_snapshot[part]; memset(b,0,YPWM_STOP_SNAPSHOT_LENGTH);
+        b[0]=9; b[1]=2; b[2]=(uint8_t)stop->outcome; b[3]=(uint8_t)part; b[4]=stop->failure_motor;
+        b[5]=stop->diagnostic_valid ? 1U : 0U; ypwm_put32(b+6,stop->started_ms);
+        ypwm_put16(b+10,stop_saturate_ms(now-stop->started_ms)); ypwm_put16(b+12,stop_snapshot_dropped);
+        ypwm_put16(b+14,stop->diagnostic_valid ? stop_saturate_ms(now-stop->diagnostic_sample_ms) : UINT16_MAX);
+        for (unsigned n=0; n<4; ++n) {
+            unsigned i=part*4+n; uint8_t *v=b+16+n*12;
+            ypwm_put16(v,stop->diagnostic_valid ? (uint16_t)stop->diagnostic_position[i] : UINT16_MAX);
+            ypwm_put16(v+2,stop->best_error[i]); ypwm_put16(v+4,stop_saturate_ms(now-stop->last_progress_ms[i]));
+            ypwm_put16(v+6,s->backend==YPWM_PID && return_reference_ready ? (uint16_t)return_reference[i] : UINT16_MAX);
+            ypwm_put16(v+8,s->backend==YPWM_PID ? (uint16_t)s->sent[i] : 0x8000U);
+            v[10]=stop->diagnostic_valid ? stop->diagnostic_voltage[i] : 0xffU;
+            v[11]=stop->diagnostic_valid ? stop->diagnostic_temperature[i] : 0xffU;
+        }
+    }
+    stop_snapshot_next=0; stop_snapshot_count=3; taskEXIT_CRITICAL();
+}
 static void publish_stop(uint8_t reason,uint16_t torque,uint16_t unknown,uint32_t now,bool force){
     if(!force&&now-stop_detail_ms<200U)return;
     taskENTER_CRITICAL();stop_detail_ms=now;
@@ -578,14 +614,16 @@ static void zero_pwm_before_off(const void *mode)
 
 static const motor_safe_stop_ops_t position_stop_ops = {
     .prepare_feedback = prepare_stop_feedback,
-    .send_return = send_position_return
+    .send_return = send_position_return,
+    .failure_snapshot = capture_stop_failure
 };
 
 static const motor_safe_stop_ops_t pwm_stop_ops = {
     .prepare_feedback = prepare_stop_feedback,
     .send_return = send_pwm_return,
     .pause_return = pause_pwm_return,
-    .before_off = zero_pwm_before_off
+    .before_off = zero_pwm_before_off,
+    .failure_snapshot = capture_stop_failure
 };
 
 static void service_stop(const control_context *s, uint32_t now)

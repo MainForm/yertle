@@ -53,8 +53,8 @@ static motor_stop_outcome_t check_return_progress(
             stop->best_error[i] = magnitude;
             stop->last_progress_ms[i] = now;
         }
-        if (!(driven_mask & (1U << i)) && magnitude > MOTOR_STOP_TOLERANCE) return MOTOR_STOP_INELIGIBLE;
-        if (now - stop->last_progress_ms[i] >= RETURN_STALL_MS) return MOTOR_STOP_STALLED;
+        if (!(driven_mask & (1U << i)) && magnitude > MOTOR_STOP_TOLERANCE) { stop->failure_motor = (uint8_t)(i + 1U); return MOTOR_STOP_INELIGIBLE; }
+        if (now - stop->last_progress_ms[i] >= RETURN_STALL_MS) { stop->failure_motor = (uint8_t)(i + 1U); return MOTOR_STOP_STALLED; }
     }
     stop->settled = stop->max_error <= MOTOR_STOP_TOLERANCE ? (uint8_t)(stop->settled + 1U) : 0U;
     return stop->settled >= RETURN_SETTLED_SAMPLES ? MOTOR_STOP_CENTERED : MOTOR_STOP_RETURNING;
@@ -94,6 +94,13 @@ static motor_stop_outcome_t service_return(
     }
     if (sample != MOTOR_STOP_NONE) return sample;
 
+    stop->diagnostic_valid = true;
+    stop->diagnostic_sample_ms = feedback.uptime_ms;
+    for (unsigned i=0; i<YERTLE_MOTOR_COUNT; ++i) {
+        stop->diagnostic_position[i] = position[i];
+        stop->diagnostic_voltage[i] = feedback.motor[i].voltage;
+        stop->diagnostic_temperature[i] = feedback.motor[i].temperature;
+    }
     stop->feedback_paused = false;
     stop->feedback_failures = 0U;
     stop->last_sequence = feedback.sequence;
@@ -122,6 +129,8 @@ void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now, uint16_t dri
     /* PWM zero can enable torque. Send it once, then only retry torque OFF. */
     if (!stop->off_started) {
         stop->off_started = true;
+        if (stop->outcome != MOTOR_STOP_CENTERED && ops->failure_snapshot)
+            ops->failure_snapshot(stop, now, mode);
         if (ops->before_off) ops->before_off(mode);
     }
     stop->unknown_torque = YERTLE_ALL_MOTORS_MASK;
