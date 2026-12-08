@@ -40,7 +40,7 @@ motor_feedback_status_t motor_feedback_status(const motor_feedback_set_t *feedba
 }
 
 static motor_stop_outcome_t check_return_progress(
-    motor_safe_stop_t *stop, uint32_t now, uint16_t driven_mask,
+    motor_safe_stop_t *stop, uint32_t now, uint16_t driven_mask, uint16_t stall_mask,
     const int16_t position[YERTLE_MOTOR_COUNT])
 {
     stop->max_error = 0U;
@@ -51,6 +51,8 @@ static motor_stop_outcome_t check_return_progress(
         if (magnitude <= MOTOR_STOP_TOLERANCE ||
             magnitude + RETURN_MIN_PROGRESS <= stop->best_error[i]) {
             stop->best_error[i] = magnitude;
+            stop->last_progress_ms[i] = now;
+        } else if (!(stall_mask & (1U << i))) {
             stop->last_progress_ms[i] = now;
         }
         if (!(driven_mask & (1U << i)) && magnitude > MOTOR_STOP_TOLERANCE) { stop->failure_motor = (uint8_t)(i + 1U); return MOTOR_STOP_INELIGIBLE; }
@@ -105,7 +107,8 @@ static motor_stop_outcome_t service_return(
     stop->feedback_failures = 0U;
     stop->last_sequence = feedback.sequence;
     stop->last_stamp = feedback.uptime_ms;
-    const motor_stop_outcome_t progress = check_return_progress(stop, now, driven_mask, position);
+    const uint16_t stall_mask = ops->stall_armed_mask ? ops->stall_armed_mask(mode) : YERTLE_ALL_MOTORS_MASK;
+    const motor_stop_outcome_t progress = check_return_progress(stop, now, driven_mask, stall_mask, position);
     if (progress != MOTOR_STOP_RETURNING) return progress;
 
     const motor_stop_outcome_t sent = ops->send_return(mode, position, dt_ms);

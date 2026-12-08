@@ -54,6 +54,7 @@ typedef struct {
     bool (*pause_return)(const void *mode);
     void (*before_off)(const void *mode);
     void (*failure_snapshot)(const motor_safe_stop_t *stop, uint32_t now, const void *mode);
+    uint16_t (*stall_armed_mask)(const void *mode);
 } motor_safe_stop_ops_t;
 
 void motor_safe_stop_begin(motor_safe_stop_t *stop, uint32_t now, bool return_eligible);

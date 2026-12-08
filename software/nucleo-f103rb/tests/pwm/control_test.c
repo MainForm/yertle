@@ -349,10 +349,10 @@ static void return_first_tests(void){
  motor_control_stop(YPWM_REASON_LINK);const unsigned before_off=off_count;
  motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING&&off_count==before_off);
  const unsigned before_write=write_count;motor_control_service(); assert(write_count==before_write);
- assert(sent[0]==YPWM_DUTY_LIMIT/2 && sent[1]==-(YPWM_DUTY_LIMIT/2) && sent[2]==0); /* 50% PWM toward 4-raw/tick ref, 0 inside tolerance */
- advance();feedback.motor[0].position=2088;feedback.motor[1].position=1992;motor_control_service();
- assert(sent[0]==0 && sent[1]==-(YPWM_DUTY_LIMIT/2)); /* motor0 coasting ahead of ref(2092), motor1 still lagging */
- for(unsigned a=0;a<4;++a){advance();feedback.motor[0].position-=4;feedback.motor[1].position+=7;motor_control_service();}
+ assert(sent[0]==100 && sent[1]==-100 && sent[2]==0); /* start at 10% PWM toward 2048, 0 inside tolerance */
+ advance();feedback.motor[0].position=2088;feedback.motor[1].position=1990;motor_control_service();
+ assert(sent[0]==75 && sent[1]==-115); /* motor0 overspeed (600 raw/s) reduces PWM; motor1 stalled increases PWM */
+ for(unsigned a=0;a<4;++a){advance();feedback.motor[0].position-=4;feedback.motor[1].position+=4;motor_control_service();}
  feedback.motor[0].position=2048;feedback.motor[1].position=2048;
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
@@ -386,13 +386,14 @@ static void return_first_tests(void){
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING&&write_count==writes_at_off);
  off_ok=true;advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_READY&&completed==1U);
  assert(write_count==writes_at_off&&servo_torque_on==0U);
- /* A mechanically stalled motor and stale sensor both fall back to OFF. */
+ /* A mechanically stalled motor ramps to 500 PWM first, then stalls after 500ms at 500. */
  reset();ready(YPWM_ALL_MASK);feedback.motor[0].position=2100;motor_control_stop(YPWM_REASON_RELEASE);
- for(unsigned a=0;a<30&&phase()==MOTOR_CONTROL_STOPPING;++a){advance();motor_control_service();}
+ for(unsigned a=0;a<26;++a){advance();motor_control_service();assert(phase()==MOTOR_CONTROL_STOPPING);} /* < 500 PWM: no stall yet */
+ for(unsigned a=0;a<40&&phase()==MOTOR_CONTROL_STOPPING;++a){advance();motor_control_service();}
  assert(phase()==MOTOR_CONTROL_READY&&completed==1);
  assert(pwm_control_stop_detail(detail)&&detail[2]==7);
  assert(pwm_control_stop_snapshot(snap)&&snap[0]==9&&snap[1]==2&&snap[2]==7&&snap[3]==0&&snap[4]==1&&snap[5]==1);
- assert(ypwm_u16(snap+16)==2100 && ypwm_u16(snap+18)==52 && ypwm_u16(snap+20)>=500 && ypwm_u16(snap+22)==2092 && (int16_t)ypwm_u16(snap+24)==YPWM_DUTY_LIMIT/2);
+ assert(ypwm_u16(snap+10)>=1000 && ypwm_u16(snap+16)==2100 && ypwm_u16(snap+18)==52 && ypwm_u16(snap+20)>=500 && ypwm_u16(snap+22)==UINT16_MAX && (int16_t)ypwm_u16(snap+24)==500);
  for(unsigned part=0;part<3;++part){assert(pwm_control_stop_snapshot(snap)&&snap[3]==part);pwm_control_stop_snapshot_result(true);}
  assert(!pwm_control_stop_snapshot(snap));
  /* Read failures count once per 20ms, recover on a good sample. */
@@ -402,7 +403,7 @@ static void return_first_tests(void){
  motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  feedback_ok=true;advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
- assert(sent[0] == YPWM_DUTY_LIMIT / 2); /* constant 50% return PWM */
+ assert(sent[0] == 100); /* starts at 10% return PWM */
  assert(sent[1] == 0); /* within tolerance: no bang-bang PWM */
  feedback_ok=false;advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
