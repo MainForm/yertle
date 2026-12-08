@@ -345,13 +345,13 @@ static void pid_output_tests(void)
 }
 static void return_first_tests(void){
  /* Simulate physical encoder progress, not only a goal/reference update. */
- reset();ready(YPWM_ALL_MASK);feedback.motor[0].position=2100;advance();motor_control_service();
+ reset();ready(YPWM_ALL_MASK);feedback.motor[0].position=2100;feedback.motor[1].position=1990;advance();motor_control_service();
  motor_control_stop(YPWM_REASON_LINK);const unsigned before_off=off_count;
  motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING&&off_count==before_off);
  const unsigned before_write=write_count;motor_control_service(); assert(write_count==before_write);
- assert(sent[0]>0); /* all-negative physical PWM polarity: move raw downward */
- for(unsigned a=0;a<8;++a){advance();feedback.motor[0].position-=4;motor_control_service();}
- feedback.motor[0].position=2048;
+ assert(sent[0]==YPWM_DUTY_LIMIT/2 && sent[1]==-(YPWM_DUTY_LIMIT/2) && sent[2]==0); /* constant 50% PWM toward 2048, 0 inside tolerance */
+ for(unsigned a=0;a<8;++a){advance();feedback.motor[0].position-=4;feedback.motor[1].position+=7;motor_control_service();}
+ feedback.motor[0].position=2048;feedback.motor[1].position=2048;
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_READY&&completed==1);
@@ -390,7 +390,7 @@ static void return_first_tests(void){
  assert(phase()==MOTOR_CONTROL_READY&&completed==1);
  assert(pwm_control_stop_detail(detail)&&detail[2]==7);
  assert(pwm_control_stop_snapshot(snap)&&snap[0]==9&&snap[1]==2&&snap[2]==7&&snap[3]==0&&snap[4]==1&&snap[5]==1);
- assert(ypwm_u16(snap+16)==2100 && ypwm_u16(snap+18)==52 && ypwm_u16(snap+20)>=500);
+ assert(ypwm_u16(snap+16)==2100 && ypwm_u16(snap+18)==52 && ypwm_u16(snap+20)>=500 && ypwm_u16(snap+22)==UINT16_MAX && (int16_t)ypwm_u16(snap+24)==YPWM_DUTY_LIMIT/2);
  for(unsigned part=0;part<3;++part){assert(pwm_control_stop_snapshot(snap)&&snap[3]==part);pwm_control_stop_snapshot_result(true);}
  assert(!pwm_control_stop_snapshot(snap));
  /* Read failures count once per 20ms, recover on a good sample. */
@@ -400,7 +400,8 @@ static void return_first_tests(void){
  motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  feedback_ok=true;advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
- assert(sent[0]>0&&sent[0]<=45); /* first 4 raw reference step */
+ assert(sent[0] == YPWM_DUTY_LIMIT / 2); /* constant 50% return PWM */
+ assert(sent[1] == 0); /* within tolerance: no bang-bang PWM */
  feedback_ok=false;advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_STOPPING);
  advance();motor_control_service(); assert(phase()==MOTOR_CONTROL_READY&&servo_torque_on==0);
