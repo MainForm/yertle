@@ -35,6 +35,8 @@ static uint32_t thermal_sequence;
 static uint8_t hot_samples[12];
 /* Actuator-owned shutdown. Repeated host/fault requests must not restart it. */
 static motor_safe_stop_t returning;
+static int16_t return_reference[YERTLE_MOTOR_COUNT];
+static bool return_reference_ready;
 /* EVENT9/v1: stage1 returning,2 centered,3 ineligible,4 feedback,
  * 5 voltage,6 repeated-hot,7 stalled,8 timeout,9 PID,10 motor TX.
  * Existing EVENT envelope, no new command message or motor transaction. */
@@ -68,7 +70,7 @@ static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now, co
             unsigned i=part*4+n; uint8_t *v=b+16+n*12;
             ypwm_put16(v,stop->diagnostic_valid ? (uint16_t)stop->diagnostic_position[i] : UINT16_MAX);
             ypwm_put16(v+2,stop->best_error[i]); ypwm_put16(v+4,stop_saturate_ms(now-stop->last_progress_ms[i]));
-            ypwm_put16(v+6,UINT16_MAX);
+            ypwm_put16(v+6,s->backend==YPWM_PID && return_reference_ready ? (uint16_t)return_reference[i] : UINT16_MAX);
             ypwm_put16(v+8,s->backend==YPWM_PID ? (uint16_t)s->sent[i] : 0x8000U);
             v[10]=stop->diagnostic_valid ? stop->diagnostic_voltage[i] : 0xffU;
             v[11]=stop->diagnostic_valid ? stop->diagnostic_temperature[i] : 0xffU;
@@ -557,6 +559,8 @@ static motor_stop_outcome_t send_position_return(
 }
 
 #define MOTOR_STOP_RETURN_PWM (YPWM_DUTY_LIMIT / 2)
+#define MOTOR_STOP_RETURN_STEP_RAW 4
+#define MOTOR_STOP_RETURN_LEAD_RAW 8
 
 static motor_stop_outcome_t send_pwm_return(
     const void *mode, const int16_t position[YERTLE_MOTOR_COUNT], uint32_t dt_ms)
@@ -566,14 +570,29 @@ static motor_stop_outcome_t send_pwm_return(
     int16_t out[YERTLE_MOTOR_COUNT] = { 0 };
     for (unsigned i = 0U; i < YERTLE_MOTOR_COUNT; ++i) {
         if (!(s->mask & (1U << i))) continue;
+        int ref = return_reference_ready ? return_reference[i] : position[i];
+        if (ref < MOTOR_STOP_CENTER) {
+            ref = ref + MOTOR_STOP_RETURN_STEP_RAW < MOTOR_STOP_CENTER
+                ? ref + MOTOR_STOP_RETURN_STEP_RAW
+                : MOTOR_STOP_CENTER;
+        } else if (ref > MOTOR_STOP_CENTER) {
+            ref = ref - MOTOR_STOP_RETURN_STEP_RAW > MOTOR_STOP_CENTER
+                ? ref - MOTOR_STOP_RETURN_STEP_RAW
+                : MOTOR_STOP_CENTER;
+        }
+        if (ref > position[i] + MOTOR_STOP_RETURN_LEAD_RAW) ref = position[i] + MOTOR_STOP_RETURN_LEAD_RAW;
+        if (ref < position[i] - MOTOR_STOP_RETURN_LEAD_RAW) ref = position[i] - MOTOR_STOP_RETURN_LEAD_RAW;
+        return_reference[i] = (int16_t)ref;
+
         const int error = MOTOR_STOP_CENTER - position[i];
         const int8_t polarity = position_pid_motor_polarity((uint8_t)(i + 1U));
-        if (error > MOTOR_STOP_TOLERANCE) {
+        if (error > MOTOR_STOP_TOLERANCE && position[i] < ref) {
             out[i] = (int16_t)(polarity * MOTOR_STOP_RETURN_PWM);
-        } else if (error < -MOTOR_STOP_TOLERANCE) {
+        } else if (error < -MOTOR_STOP_TOLERANCE && position[i] > ref) {
             out[i] = (int16_t)(-polarity * MOTOR_STOP_RETURN_PWM);
         }
     }
+    return_reference_ready = true;
     if (!phase_current(MOTOR_CONTROL_STOPPING) || motor_device_write_pwm(s->mask, out) != MOTOR_DEVICE_OK) {
         return MOTOR_STOP_TX;
     }
@@ -627,6 +646,7 @@ static void service_stop(const control_context *s, uint32_t now)
     if (returning.outcome == MOTOR_STOP_NONE) {
         const bool eligible = verified && s->torque && (!pwm || calibration_ready(s->mask));
         motor_safe_stop_begin(&returning, now, eligible);
+        return_reference_ready = false;
         publish_stop(s->reason, s->torque, s->unknown, now, true);
         memset(axes, 0, sizeof axes);
     }
