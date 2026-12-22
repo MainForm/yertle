@@ -58,7 +58,7 @@ bool pwm_control_stop_snapshot(uint8_t out[YPWM_STOP_SNAPSHOT_LENGTH])
     bool ready = stop_snapshot_count != 0;
     if (ready)
     {
-        memcpy(out, stop_snapshot[stop_snapshot_next], YPWM_STOP_SNAPSHOT_LENGTH);
+        (void)memcpy(out, stop_snapshot[stop_snapshot_next], YPWM_STOP_SNAPSHOT_LENGTH);
     }
     taskEXIT_CRITICAL();
     return ready;
@@ -97,7 +97,7 @@ static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now_ms,
     for (unsigned part = 0; part < 3; ++part)
     {
         uint8_t *b = stop_snapshot[part];
-        memset(b, 0, YPWM_STOP_SNAPSHOT_LENGTH);
+        (void)memset(b, 0, YPWM_STOP_SNAPSHOT_LENGTH);
         b[0] = 9;
         b[1] = 2;
         b[2] = (uint8_t)stop->outcome;
@@ -157,7 +157,7 @@ bool pwm_control_stop_detail(uint8_t b[20])
     const bool available = stop_detail_pending;
     if (available)
     {
-        memcpy(b, stop_detail, 20);
+        (void)memcpy(b, stop_detail, 20);
         stop_detail_pending = false;
     }
     taskEXIT_CRITICAL();
@@ -168,7 +168,7 @@ static bool temperature_trip(const motor_feedback_set_t *f)
     const bool new_sample = f->sequence != thermal_sequence;
     if (new_sample && (!thermal_sequence || f->sequence - thermal_sequence != 1U))
     {
-        memset(hot_samples, 0, sizeof hot_samples);
+        (void)memset(hot_samples, 0, sizeof hot_samples);
     }
     thermal_sequence = f->sequence;
     bool trip = false;
@@ -241,7 +241,7 @@ bool pwm_control_take_pid_output(uint8_t b[YPWM_PID_OUTPUT_LENGTH])
     const bool available = pid_output_count != 0U;
     if (available)
     {
-        memcpy(b, pid_output_queue[pid_output_head], YPWM_PID_OUTPUT_LENGTH);
+        (void)memcpy(b, pid_output_queue[pid_output_head], YPWM_PID_OUTPUT_LENGTH);
         ypwm_put32(b + 32, pid_output_dropped);
         pid_output_head = (pid_output_head + 1U) % PID_OUTPUT_QUEUE_CAPACITY;
         --pid_output_count;
@@ -271,7 +271,7 @@ static uint32_t trace_published, trace_coalesced, trace_completed, trace_tx_fail
 static void trace_float(uint8_t *b, float value)
 {
     uint32_t word;
-    memcpy(&word, &value, 4);
+    (void)memcpy(&word, &value, 4);
     ypwm_put32(b, word);
 }
 /* Called under the existing successful-output commit critical section. */
@@ -285,7 +285,7 @@ static void publish_pid_trace(const control_context *s, const motor_feedback_set
     for (unsigned pair = 0; pair < 6; ++pair)
     {
         uint8_t *b = trace_latest.frame[pair];
-        memset(b, 0, 64);
+        (void)memset(b, 0, 64);
         b[0] = YPWM_PID_DETAIL_EVENT;
         b[1] = YPWM_PID_DETAIL_SCHEMA;
         ypwm_put32(b + 2, f->sequence);
@@ -328,7 +328,7 @@ bool pwm_control_pid_detail(uint8_t b[YPWM_PID_DETAIL_LENGTH])
     const bool available = trace_draining;
     if (available)
     {
-        memcpy(b, trace_active.frame[trace_chunk], 64);
+        (void)memcpy(b, trace_active.frame[trace_chunk], 64);
     }
     taskEXIT_CRITICAL();
     return available;
@@ -399,12 +399,12 @@ static bool phase_current(uint8_t phase)
 }
 void motor_control_init(void)
 {
-    memset(axes, 0, sizeof axes);
+    (void)memset(axes, 0, sizeof axes);
     last_sample = last_feedback_ms = 0;
     tx_failures = 0U;
     thermal_sequence = 0;
-    memset(hot_samples, 0, sizeof hot_samples);
-    memset(&returning, 0, sizeof returning);
+    (void)memset(hot_samples, 0, sizeof hot_samples);
+    (void)memset(&returning, 0, sizeof returning);
     stop_detail_pending = false;
     stop_detail_ms = 0;
     pid_output_head = pid_output_count = 0U;
@@ -413,7 +413,7 @@ void motor_control_init(void)
     trace_chunk = 0;
     trace_published = trace_coalesced = trace_completed = trace_tx_failed = trace_stats_ms = 0;
     taskENTER_CRITICAL();
-    memset(&p, 0, sizeof p);
+    (void)memset(&p, 0, sizeof p);
     p.phase = MOTOR_CONTROL_BOOT;
     p.backend = YPWM_POSITION;
     p.mask = p.unknown = YPWM_ALL_MASK;
@@ -754,7 +754,7 @@ uint8_t pwm_control_submit_raw(const int16_t duty[12], uint16_t sequence)
         taskEXIT_CRITICAL();
         return YPWM_INVALID_STATE;
     }
-    memcpy(p.raw, duty, sizeof p.raw);
+    (void)memcpy(p.raw, duty, sizeof p.raw);
     p.raw_request = sequence;
     p.raw_pending = true;
     p.raw_preview = preview;
@@ -799,7 +799,7 @@ bool pwm_control_status(uint8_t b[YPWM_STATUS_LENGTH], bool force)
     p.dirty = false;
     p.status_ms = now_ms;
     taskEXIT_CRITICAL();
-    memset(b, 0, YPWM_STATUS_LENGTH);
+    (void)memset(b, 0, YPWM_STATUS_LENGTH);
     b[0] = YPWM_EVENT_CODE;
     b[1] = YPWM_SCHEMA;
     b[2] = s.backend;
@@ -968,7 +968,7 @@ send_pwm_return(const void *mode, const int16_t position[YERTLE_MOTOR_COUNT], ui
         return MOTOR_STOP_TX;
     }
     taskENTER_CRITICAL();
-    memcpy(p.sent, out, sizeof(out));
+    (void)memcpy(p.sent, out, sizeof(out));
     p.dirty = true;
     taskEXIT_CRITICAL();
     return MOTOR_STOP_NONE;
@@ -984,7 +984,7 @@ static bool pause_pwm_return(const void *mode)
         return false;
     }
     taskENTER_CRITICAL();
-    memset(p.sent, 0, sizeof(p.sent));
+    (void)memset(p.sent, 0, sizeof(p.sent));
     p.dirty = true;
     taskEXIT_CRITICAL();
     return true;
@@ -1024,7 +1024,7 @@ static void service_stop(const control_context *s, uint32_t now_ms)
             return_pwm[i] = MOTOR_STOP_RETURN_BASE_PWM;
         }
         publish_stop(s->reason, s->torque, s->unknown, now_ms, true);
-        memset(axes, 0, sizeof axes);
+        (void)memset(axes, 0, sizeof axes);
     }
 
     const motor_safe_stop_ops_t *ops = pwm ? &pwm_stop_ops : &position_stop_ops;
@@ -1141,7 +1141,7 @@ static bool mark_active(const control_context *s, const int16_t *duty)
     p.unknown = s->mask;
     if (duty)
     {
-        memcpy(p.sent, duty, sizeof p.sent);
+        (void)memcpy(p.sent, duty, sizeof p.sent);
     }
     p.dirty = true;
     return true;
@@ -1158,7 +1158,7 @@ static void service_pid(const control_context *s, const motor_feedback_set_t *fe
     task_timing_phase(TIMING_ACTUATOR, ACTUATOR_PID);
     if (s->pid_restart)
     {
-        memset(axes, 0, sizeof axes);
+        (void)memset(axes, 0, sizeof axes);
         taskENTER_CRITICAL();
         p.pid_restart = false;
         taskEXIT_CRITICAL();
@@ -1269,7 +1269,7 @@ static void service_raw(const control_context *s)
             }
             else
             {
-                memcpy(p.sent, s->raw, sizeof p.sent);
+                (void)memcpy(p.sent, s->raw, sizeof p.sent);
                 p.raw_preview = false;
             }
         }
