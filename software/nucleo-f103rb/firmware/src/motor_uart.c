@@ -46,13 +46,13 @@ void motor_uart_failure_end(motor_bus_id_t bus)
         s->active = false;
     }
 }
-static void failure_wait(motor_bus_id_t bus, uint32_t timeout)
+static void failure_wait(motor_bus_id_t bus, uint32_t timeout_ms)
 {
     failure_scope_t *s = scope(bus);
     if (s)
     {
         s->wait_cycle = DWT->CYCCNT;
-        s->timeout_ms = timeout;
+        s->timeout_ms = timeout_ms;
     }
 }
 void motor_uart_failure_note(motor_bus_id_t bus, enum motor_diag_reason reason)
@@ -102,11 +102,11 @@ bool motor_uart_write(motor_bus_id_t bus, const uint8_t *data, size_t length, ui
         motor_uart_failure_note(bus, DIAG_BUILD_FAILED);
         return false;
     }
-    const TickType_t start = xTaskGetTickCount();
-    TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
-    if (!timeout)
+    const TickType_t started_tick = xTaskGetTickCount();
+    TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
+    if (!timeout_ticks)
     {
-        timeout = 1U;
+        timeout_ticks = 1U;
     }
     while (!motor_dma_tx_complete(bus))
     {
@@ -122,7 +122,7 @@ bool motor_uart_write(motor_bus_id_t bus, const uint8_t *data, size_t length, ui
             motor_dma_stop(bus);
             return false;
         }
-        if (xTaskGetTickCount() - start >= timeout)
+        if (xTaskGetTickCount() - started_tick >= timeout_ticks)
         {
             /* IRQ/preemption may complete DMA and wire TC after the loop
              * predicate. Recheck once before declaring failure/clearing RX. */
@@ -140,8 +140,8 @@ bool motor_uart_write(motor_bus_id_t bus, const uint8_t *data, size_t length, ui
     }
     return true;
 }
-static bool read_byte(motor_bus_id_t bus, uint8_t *byte, TickType_t start, TickType_t timeout,
-                      enum motor_diag_reason reason)
+static bool read_byte(motor_bus_id_t bus, uint8_t *byte, TickType_t started_tick,
+                      TickType_t timeout_ticks, enum motor_diag_reason reason)
 {
     for (;;)
     {
@@ -156,7 +156,7 @@ static bool read_byte(motor_bus_id_t bus, uint8_t *byte, TickType_t start, TickT
             motor_diagnostics_rx_byte(*byte);
             return true;
         }
-        if (xTaskGetTickCount() - start >= timeout)
+        if (xTaskGetTickCount() - started_tick >= timeout_ticks)
         {
             /* A byte can arrive between the first buffer check and deadline
              * check. Consume it once; keep the original frame deadline. */
@@ -187,17 +187,17 @@ bool motor_uart_read_frame(motor_bus_id_t bus, uint8_t *frame, size_t capacity, 
         return false;
     }
     failure_wait(bus, timeout_ms);
-    const TickType_t start = xTaskGetTickCount();
-    TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
-    if (!timeout)
+    const TickType_t started_tick = xTaskGetTickCount();
+    TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
+    if (!timeout_ticks)
     {
-        timeout = 1U;
+        timeout_ticks = 1U;
     }
     uint8_t byte = 0;
     bool first_header = false, received_any = false;
     for (;;)
     {
-        if (!read_byte(bus, &byte, start, timeout,
+        if (!read_byte(bus, &byte, started_tick, timeout_ticks,
                        received_any ? DIAG_HEADER_TIMEOUT : DIAG_NO_RESPONSE))
         {
             return false;
@@ -218,8 +218,8 @@ bool motor_uart_read_frame(motor_bus_id_t bus, uint8_t *frame, size_t capacity, 
             first_header = false;
         }
     }
-    if (!read_byte(bus, &frame[2], start, timeout, DIAG_BODY_TIMEOUT)
-        || !read_byte(bus, &frame[3], start, timeout, DIAG_BODY_TIMEOUT))
+    if (!read_byte(bus, &frame[2], started_tick, timeout_ticks, DIAG_BODY_TIMEOUT)
+        || !read_byte(bus, &frame[3], started_tick, timeout_ticks, DIAG_BODY_TIMEOUT))
     {
         return false;
     }
@@ -232,7 +232,7 @@ bool motor_uart_read_frame(motor_bus_id_t bus, uint8_t *frame, size_t capacity, 
     }
     for (size_t i = 4; i < total; ++i)
     {
-        if (!read_byte(bus, &frame[i], start, timeout, DIAG_BODY_TIMEOUT))
+        if (!read_byte(bus, &frame[i], started_tick, timeout_ticks, DIAG_BODY_TIMEOUT))
         {
             return false;
         }
