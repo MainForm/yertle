@@ -384,7 +384,7 @@ static void send_result(protocol_context_t *context, uint8_t result_type, uint8_
 static void send_diagnostic_frame(void *context, uint8_t type, const uint8_t *payload,
                                   uint16_t length)
 {
-    send_frame((protocol_context_t *)context, type, payload, length);
+    (void)send_frame((protocol_context_t *)context, type, payload, length);
 }
 
 static void send_hello_ack(protocol_context_t *context)
@@ -399,7 +399,7 @@ static void send_hello_ack(protocol_context_t *context)
         1U | (TASK_TIMING_CAPABILITY >> 16U),
         0U /* IMU failures and optional task timings */
     };
-    send_frame(context, MESSAGE_HELLO_ACK, payload, sizeof(payload));
+    (void)send_frame(context, MESSAGE_HELLO_ACK, payload, sizeof(payload));
 }
 
 static void send_f103_heartbeat(protocol_context_t *context)
@@ -414,14 +414,14 @@ static void send_f103_heartbeat(protocol_context_t *context)
                                (uint8_t)pending_safety_action,
                                0U, /* Reserved v1 unsafe-reason byte. */
                                (uint8_t)requested_fault_reason};
-    send_frame(context, MESSAGE_F103_HEARTBEAT, payload, sizeof(payload));
+    (void)send_frame(context, MESSAGE_F103_HEARTBEAT, payload, sizeof(payload));
 }
 
 static void send_fsm_state(protocol_context_t *context, uint16_t request_sequence)
 {
     const uint8_t payload[] = {(uint8_t)request_sequence, (uint8_t)(request_sequence >> 8U),
                                (uint8_t)context->state};
-    send_frame(context, MESSAGE_FSM_STATE, payload, sizeof(payload));
+    (void)send_frame(context, MESSAGE_FSM_STATE, payload, sizeof(payload));
 }
 
 static void send_position_offsets(protocol_context_t *context,
@@ -444,7 +444,7 @@ static void send_position_offsets(protocol_context_t *context,
         payload[p + 2U] = offsets->motor[i].servo_error;
         payload[p + 3U] = (uint8_t)offsets->status[i];
     }
-    send_frame(context, MESSAGE_POSITION_OFFSETS, payload, sizeof(payload));
+    (void)send_frame(context, MESSAGE_POSITION_OFFSETS, payload, sizeof(payload));
 }
 
 static void send_motor_register(protocol_context_t *context, const motor_register_result_t *result)
@@ -554,7 +554,7 @@ static motor_register_write_request_t decode_register_write(const uint8_t *paylo
 {
     motor_register_write_request_t request = {
         .motor_id = payload[0], .address = payload[1], .length = payload[2], .options = payload[3]};
-    memcpy(request.data, payload + 4U, request.length);
+    (void)memcpy(request.data, payload + 4U, request.length);
     return request;
 }
 
@@ -600,7 +600,8 @@ static void service_motor_register_write(protocol_context_t *context)
     }
     register_write_diag_encode(cached->diagnostic, cached->sequence, &request, &report,
                                context->writes_completed, context->writes_failed);
-    memcpy(context->last_write_diagnostic, cached->diagnostic, REGISTER_WRITE_DIAGNOSTICS_LENGTH);
+    (void)memcpy(context->last_write_diagnostic, cached->diagnostic,
+                 REGISTER_WRITE_DIAGNOSTICS_LENGTH);
     context->has_write_diagnostic = true;
     /* Send detail before ACK/NACK so clients can correlate the outcome. */
     (void)send_frame(context, REGISTER_WRITE_DIAGNOSTICS_TYPE, cached->diagnostic,
@@ -705,7 +706,7 @@ static void handle_motor_register_write(protocol_context_t *context, uint16_t se
     register_write_cache_t *cached = &context->write_cache[free_slot];
     *cached =
         (register_write_cache_t){.valid = true, .sequence = sequence, .length = (uint8_t)length};
-    memcpy(cached->payload, payload, length);
+    (void)memcpy(cached->payload, payload, length);
     context->active_write_slot_plus_one = (uint8_t)(free_slot + 1);
     context->register_job_active = true;
 }
@@ -741,7 +742,7 @@ static void send_motor_feedback(protocol_context_t *context, const motor_feedbac
             payload[p + 9U] = m->temperature;
             payload[p + 10U] = m->servo_error;
         }
-        send_frame(context, MESSAGE_MOTOR_FEEDBACK, payload, sizeof(payload));
+        (void)send_frame(context, MESSAGE_MOTOR_FEEDBACK, payload, sizeof(payload));
     }
 }
 
@@ -795,7 +796,7 @@ static void send_imu_feedback(protocol_context_t *context, const imu_feedback_t 
         payload[52] = failure->detail;
         length = sizeof(payload);
     }
-    send_frame(context, MESSAGE_IMU_FEEDBACK, payload, length);
+    (void)send_frame(context, MESSAGE_IMU_FEEDBACK, payload, length);
 }
 
 static void transition_state(protocol_context_t *context, host_fsm_state_t next, uint8_t cause,
@@ -812,7 +813,7 @@ static void transition_state(protocol_context_t *context, host_fsm_state_t next,
     if (announce)
     {
         const uint8_t payload[] = {EVENT_STATE_CHANGED, (uint8_t)previous, (uint8_t)next, cause};
-        send_frame(context, MESSAGE_EVENT, payload, sizeof(payload));
+        (void)send_frame(context, MESSAGE_EVENT, payload, sizeof(payload));
     }
 }
 
@@ -846,7 +847,7 @@ static void set_host_connected(protocol_context_t *context, bool connected)
         motor_control_connection_reset();
     }
     const uint8_t payload[] = {EVENT_HOST_LINK_CHANGED, connected ? 1U : 0U};
-    send_frame(context, MESSAGE_EVENT, payload, sizeof(payload));
+    (void)send_frame(context, MESSAGE_EVENT, payload, sizeof(payload));
 }
 
 static bool can_arm(const protocol_context_t *context)
@@ -1169,7 +1170,8 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
              * ignore this type; new hosts never wait for it separately. */
             uint8_t optical_payload[OPTICAL_FLOW_PAYLOAD_SIZE];
             optical_encode(optical_payload, sequence, feedback.sequence, feedback.uptime_ms, &flow);
-            send_frame(context, OPTICAL_FLOW_MESSAGE_TYPE, optical_payload, sizeof optical_payload);
+            (void)send_frame(context, OPTICAL_FLOW_MESSAGE_TYPE, optical_payload,
+                             sizeof optical_payload);
             send_motor_feedback(context, &feedback);
             send_imu_feedback(context, &imu, feedback.uptime_ms, sensor_options);
         }
@@ -1231,7 +1233,7 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
         uint8_t status[YPWM_STATUS_LENGTH];
         if (pwm_control_status(status, true))
         {
-            send_frame(context, MESSAGE_EVENT, status, sizeof status);
+            (void)send_frame(context, MESSAGE_EVENT, status, sizeof status);
         }
         break;
     }
@@ -1323,7 +1325,7 @@ static void service_pwm(protocol_context_t *context)
     uint8_t status[YPWM_STATUS_LENGTH];
     if (pwm_control_status(status, false))
     {
-        send_frame(context, MESSAGE_EVENT, status, sizeof status);
+        (void)send_frame(context, MESSAGE_EVENT, status, sizeof status);
     }
 }
 
@@ -1339,7 +1341,7 @@ static void service_pid_detail(protocol_context_t *context)
     uint8_t bytes[YPWM_PID_DETAIL_LENGTH];
     if (pwm_control_stop_detail(bytes))
     {
-        send_frame(context, MESSAGE_EVENT, bytes, 20);
+        (void)send_frame(context, MESSAGE_EVENT, bytes, 20);
         return;
     }
     uint8_t snapshot[YPWM_STOP_SNAPSHOT_LENGTH];
@@ -1363,7 +1365,7 @@ static void service_pid_detail(protocol_context_t *context)
     }
     if (pwm_control_pid_stats(bytes))
     {
-        send_frame(context, MESSAGE_EVENT, bytes, YPWM_PID_STATS_LENGTH);
+        (void)send_frame(context, MESSAGE_EVENT, bytes, YPWM_PID_STATS_LENGTH);
     }
 }
 
@@ -1435,7 +1437,7 @@ void host_protocol_task(void *argument)
     /* One host task owns the replay/diagnostic cache. Keep it off the 2 KiB
      * task stack, especially when serializing nested UART diagnostic frames. */
     static protocol_context_t context;
-    memset(&context, 0, sizeof(context));
+    (void)memset(&context, 0, sizeof(context));
 
     (void)argument;
     context.last_host_heartbeat_tick = xTaskGetTickCount();
