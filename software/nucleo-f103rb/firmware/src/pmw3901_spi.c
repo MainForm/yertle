@@ -63,7 +63,7 @@ void pmw3901_spi_context(uint8_t state, uint16_t index)
 }
 static void begin_operation(unsigned operation, unsigned address, size_t length)
 {
-    memset(&op, 0, sizeof op);
+    (void)memset(&op, 0, sizeof op);
     op.operation = operation;
     op.address = address;
     op.length = (uint32_t)length;
@@ -164,7 +164,7 @@ bool pmw3901_spi_failure_get(bool first, pmw_spi_failure_t *out)
             return out->meta[0] != 0U;
         }
     }
-    memset(out, 0, sizeof *out);
+    (void)memset(out, 0, sizeof *out);
     return false;
 }
 void pmw3901_spi_call_begin(uint32_t timeout_us)
@@ -352,7 +352,7 @@ void pmw3901_spi_send_diagnostics(void *context, pmw_spi_diag_sender_t send, uin
         (void)pmw3901_spi_failure_get(kind == 0U, &f);
         for (unsigned half = 0; half < 2U; ++half)
         {
-            memset(payload, 0, sizeof payload);
+            (void)memset(payload, 0, sizeof payload);
             payload[0] = 2U;
             payload[1] = (uint8_t)(kind * 2U + half);
             payload[2] = (uint8_t)request;
@@ -376,7 +376,7 @@ bool pmw3901_spi_auto_payload(uint8_t payload[64])
     }
     __DMB();
     const pmw_spi_failure_t *f = &automatic[auto_read % AUTO_CAPACITY];
-    memset(payload, 0, 64U);
+    (void)memset(payload, 0, 64U);
     payload[0] = 2U;
     payload[1] = (uint8_t)(4U + auto_half);
     const uint32_t lost = auto_dropped > 65535U ? 65535U : auto_dropped;
