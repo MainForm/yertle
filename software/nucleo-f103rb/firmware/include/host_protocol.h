@@ -9,19 +9,22 @@
  * Values 3 and 4 are intentionally unused after removing the two transient
  * states that previously represented timeout and unsafe detection.
  */
-typedef enum {
+typedef enum
+{
     HOST_FSM_BOOT = 0U,
     HOST_FSM_DISARMED = 1U,
     HOST_FSM_ARMED = 2U,
     HOST_FSM_FAULT = 5U
 } host_fsm_state_t;
 
-typedef enum {
+typedef enum
+{
     HOST_SAFETY_ACTION_NONE = 0U,
     HOST_SAFETY_ACTION_SAFE_STOP = 1U
 } host_safety_action_t;
 
-typedef enum {
+typedef enum
+{
     HOST_FAULT_NONE = 0U,
     HOST_FAULT_DRIVER = 1U,
     HOST_FAULT_COMMUNICATION = 2U,
