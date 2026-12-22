@@ -4,7 +4,8 @@
 #include "stm32f1xx.h"
 /* Cumulative since boot; 32-bit counters wrap. RX bytes count observed DMA
  * progress (including data later discarded), not successful protocol payloads. */
-typedef struct {
+typedef struct
+{
     uint32_t tx_bytes;
     uint32_t rx_bytes;
     uint32_t rx_interrupts;
@@ -24,7 +25,8 @@ typedef struct {
  * (initialization occurs before transfer enable).
  * Aligned 32-bit volatile loads/stores are indivisible on Cortex-M3.
  * Task-owned TX/timeout counters deliberately do not live here. */
-typedef struct {
+typedef struct
+{
     uint32_t rx_bytes, rx_interrupts, rx_errors, rx_overflows, rx_peak;
     uint32_t isr_calls, cycles_low, cycles_high;
     uint32_t isr_max_cycles, isr_timing_enabled;
