@@ -26,15 +26,15 @@ uint32_t imu_i2c_test_cycles(void);
 uint32_t imu_i2c_test_read_sr2(void);
 uint8_t imu_i2c_test_read_dr(void);
 void imu_i2c_test_write_dr(uint8_t value);
-#define i2c_cycles() imu_i2c_test_cycles()
-#define read_sr2() imu_i2c_test_read_sr2()
-#define read_dr() imu_i2c_test_read_dr()
-#define write_dr(value) imu_i2c_test_write_dr(value)
+#define I2C_CYCLES() imu_i2c_test_cycles()
+#define READ_SR2() imu_i2c_test_read_sr2()
+#define READ_DR() imu_i2c_test_read_dr()
+#define WRITE_DR(value) imu_i2c_test_write_dr(value)
 #else
-#define i2c_cycles() (DWT->CYCCNT)
-#define read_sr2() (I2C1->SR2)
-#define read_dr() ((uint8_t)I2C1->DR)
-#define write_dr(value) (I2C1->DR = (value))
+#define I2C_CYCLES() (DWT->CYCCNT)
+#define READ_SR2() (I2C1->SR2)
+#define READ_DR() ((uint8_t)I2C1->DR)
+#define WRITE_DR(value) (I2C1->DR = (value))
 #endif
 
 static uint32_t us_to_cycles(uint32_t us)
@@ -118,8 +118,8 @@ void imu_i2c_unexpected_identity(uint8_t actual)
 
 static void recovery_delay(void)
 {
-    const uint32_t start = i2c_cycles();
-    while (i2c_cycles() - start < us_to_cycles(I2C_RECOVERY_HALF_PERIOD_US))
+    const uint32_t start = I2C_CYCLES();
+    while (I2C_CYCLES() - start < us_to_cycles(I2C_RECOVERY_HALF_PERIOD_US))
     {
     }
 }
@@ -131,10 +131,10 @@ static void configure_pins(uint32_t mode)
 
 static bool wait_pin(uint32_t pin, bool high)
 {
-    const uint32_t start = i2c_cycles();
+    const uint32_t start = I2C_CYCLES();
     while (((GPIOB->IDR & pin) != 0U) != high)
     {
-        if (i2c_cycles() - start >= us_to_cycles(I2C_RECOVERY_EDGE_TIMEOUT_US))
+        if (I2C_CYCLES() - start >= us_to_cycles(I2C_RECOVERY_EDGE_TIMEOUT_US))
         {
             return false;
         }
@@ -236,11 +236,11 @@ bool imu_i2c_init(void)
     configure_pins(GPIO_OPEN_DRAIN_2MHZ);
     operation = OP_INIT;
     register_address = 0U;
-    const uint32_t recovery_started = i2c_cycles();
+    const uint32_t recovery_started = I2C_CYCLES();
     const bool released = recover_lines();
     if (!released)
     {
-        const uint32_t elapsed = i2c_cycles() - recovery_started;
+        const uint32_t elapsed = I2C_CYCLES() - recovery_started;
         (void)record_failure(STAGE_RECOVERY, FAIL_BUS_RECOVERY, elapsed, elapsed,
                              (uint16_t)I2C1->SR1, 0U);
     }
@@ -271,10 +271,10 @@ bool imu_i2c_init(void)
 static bool wait_status(const volatile uint32_t *reg, uint32_t mask, bool set,
                         uint32_t transfer_started, uint8_t stage)
 {
-    const uint32_t stage_started = i2c_cycles();
+    const uint32_t stage_started = I2C_CYCLES();
     for (;;)
     {
-        const uint32_t now = i2c_cycles();
+        const uint32_t now = I2C_CYCLES();
         if (now - transfer_started >= us_to_cycles(I2C_TRANSFER_TIMEOUT_US))
         {
             return record_failure(stage, FAIL_TRANSFER_TIMEOUT, now - transfer_started,
@@ -289,7 +289,7 @@ static bool wait_status(const volatile uint32_t *reg, uint32_t mask, bool set,
             return record_failure(stage, FAIL_HW, now - transfer_started, now - stage_started,
                                   (uint16_t)status, 0U);
         }
-        const uint32_t value = reg == &I2C1->SR1 ? status : reg == &I2C1->SR2 ? read_sr2() : *reg;
+        const uint32_t value = reg == &I2C1->SR1 ? status : reg == &I2C1->SR2 ? READ_SR2() : *reg;
         if (((value & mask) != 0U) == set)
         {
             return true;
@@ -310,7 +310,7 @@ static bool wait_event(uint32_t flag, uint32_t started, uint8_t stage)
 static void clear_address(void)
 {
     (void)I2C1->SR1;
-    (void)read_sr2();
+    (void)READ_SR2();
 }
 
 static bool finish_transfer(uint32_t started, uint8_t stage)
@@ -322,11 +322,11 @@ static bool abort_transfer(void)
 {
     /* Release an owned transfer if possible. A stuck START or bus error
      * still gets SWRST; the next IMU probe also recovers the physical lines. */
-    if ((read_sr2() & I2C_SR2_MSL) && !(I2C1->CR1 & I2C_CR1_START))
+    if ((READ_SR2() & I2C_SR2_MSL) && !(I2C1->CR1 & I2C_CR1_START))
     {
         I2C1->SR1 = 0U;
         I2C1->CR1 |= I2C_CR1_STOP;
-        (void)finish_transfer(i2c_cycles(), STAGE_NONE);
+        (void)finish_transfer(I2C_CYCLES(), STAGE_NONE);
     }
     reset_peripheral();
     return false;
@@ -340,7 +340,7 @@ static bool address_device(uint8_t address_byte, uint32_t started)
     {
         return false;
     }
-    write_dr(address_byte);
+    WRITE_DR(address_byte);
     return wait_event(I2C_SR1_ADDR, started, read ? STAGE_ADDRESS_READ : STAGE_ADDRESS_WRITE);
 }
 
@@ -357,20 +357,20 @@ static bool select_register(uint8_t address, uint8_t reg, uint32_t started)
         return false;
     }
     clear_address();
-    write_dr(reg);
+    WRITE_DR(reg);
     return wait_event(I2C_SR1_BTF, started, STAGE_REGISTER);
 }
 
 bool imu_i2c_write(uint8_t address, uint8_t reg, uint8_t value)
 {
-    const uint32_t started = i2c_cycles();
+    const uint32_t started = I2C_CYCLES();
     operation = OP_WRITE;
     register_address = reg;
     if (!select_register(address, reg, started))
     {
         return abort_transfer();
     }
-    write_dr(value);
+    WRITE_DR(value);
     if (!wait_event(I2C_SR1_BTF, started, STAGE_DATA_WRITE))
     {
         return abort_transfer();
@@ -394,7 +394,7 @@ static bool receive_one(uint8_t *data, uint32_t started)
     {
         return false;
     }
-    *data = read_dr();
+    *data = READ_DR();
     return true;
 }
 
@@ -409,7 +409,7 @@ static bool receive_multiple(uint8_t *data, size_t length, uint32_t started)
         {
             return false;
         }
-        *data++ = read_dr();
+        *data++ = READ_DR();
         --length;
     }
     if (!wait_event(I2C_SR1_BTF, started, STAGE_RECEIVE))
@@ -421,16 +421,16 @@ static bool receive_multiple(uint8_t *data, size_t length, uint32_t started)
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
     I2C1->CR1 &= ~I2C_CR1_ACK;
-    *data++ = read_dr();
+    *data++ = READ_DR();
     I2C1->CR1 |= I2C_CR1_STOP;
-    *data++ = read_dr();
+    *data++ = READ_DR();
     __set_PRIMASK(primask);
 
     if (!wait_event(I2C_SR1_RXNE, started, STAGE_LAST_BYTE))
     {
         return false;
     }
-    *data = read_dr();
+    *data = READ_DR();
     return true;
 }
 
@@ -441,7 +441,7 @@ bool imu_i2c_read(uint8_t address, uint8_t reg, uint8_t *data, size_t length)
         return false;
     }
 
-    const uint32_t started = i2c_cycles();
+    const uint32_t started = I2C_CYCLES();
     operation = OP_READ;
     register_address = reg;
     if (!select_register(address, reg, started))
