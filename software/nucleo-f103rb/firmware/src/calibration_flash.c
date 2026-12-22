@@ -14,13 +14,13 @@ flash_operation(uint32_t address, uint16_t value, bool erase_page)
     __disable_irq();
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-    uint32_t started = DWT->CYCCNT;
+    uint32_t started_cycle = DWT->CYCCNT;
     bool ok = false;
     /* Flash write/erase requires HSI ON, even though SYSCLK uses PLL/HSE. */
     RCC->CR |= RCC_CR_HSION;
     while (!(RCC->CR & RCC_CR_HSIRDY))
     {
-        if ((uint32_t)(DWT->CYCCNT - started) > 720000U)
+        if ((uint32_t)(DWT->CYCCNT - started_cycle) > 720000U)
         {
             goto done;
         }
@@ -51,10 +51,10 @@ flash_operation(uint32_t address, uint16_t value, bool erase_page)
         *(volatile uint16_t *)(uintptr_t)address = value;
     }
     __DSB();
-    started = DWT->CYCCNT;
+    started_cycle = DWT->CYCCNT;
     while (FLASH->SR & FLASH_SR_BSY)
     {
-        if ((uint32_t)(DWT->CYCCNT - started) > 7200000U)
+        if ((uint32_t)(DWT->CYCCNT - started_cycle) > 7200000U)
         {
             goto done;
         }
