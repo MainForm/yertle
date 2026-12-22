@@ -2,15 +2,21 @@
 
 #if defined(TASK_TIMING_TEST)
 extern uint32_t task_timing_test_cycles(void);
-#define timing_cycles() task_timing_test_cycles()
-#define lock_timing() 0U
-#define unlock_timing(saved) (void)(saved)
-#define cycles_per_us() 64U
+#define TIMING_CYCLES() task_timing_test_cycles()
+static uint32_t lock_timing(void)
+{
+    return 0U;
+}
+static void unlock_timing(uint32_t saved)
+{
+    (void)saved;
+}
+#define CYCLES_PER_US() 64U
 #else
 #include "stm32f1xx.h"
 
-#define timing_cycles() (DWT->CYCCNT)
-#define cycles_per_us() (SystemCoreClock / 1000000U)
+#define TIMING_CYCLES() (DWT->CYCCNT)
+#define CYCLES_PER_US() (SystemCoreClock / 1000000U)
 static uint32_t lock_timing(void)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -58,7 +64,7 @@ void task_timing_switched_in(const void *handle)
     {
         if (tasks[i].handle == handle)
         {
-            slice_started = timing_cycles();
+            slice_started = TIMING_CYCLES();
             current = (task_timing_id_t)i;
             return;
         }
@@ -69,7 +75,7 @@ void task_timing_switched_out(void)
 {
     if (current != TIMING_TASK_COUNT)
     {
-        tasks[current].scheduled += timing_cycles() - slice_started;
+        tasks[current].scheduled += TIMING_CYCLES() - slice_started;
         current = TIMING_TASK_COUNT;
     }
 }
@@ -77,7 +83,7 @@ void task_timing_switched_out(void)
 static times_t stamp(task_timing_id_t id)
 {
     const uint32_t saved = lock_timing();
-    const uint32_t now = timing_cycles();
+    const uint32_t now = TIMING_CYCLES();
     const times_t t = {now, tasks[id].scheduled + (current == id ? now - slice_started : 0U)};
     unlock_timing(saved);
     return t;
@@ -144,8 +150,8 @@ static void pack32(uint8_t *out, uint32_t value)
 
 static void pack_time(uint8_t *out, times_t time)
 {
-    pack32(out, time.wall / cycles_per_us());
-    pack32(out + 4, time.scheduled / cycles_per_us());
+    pack32(out, time.wall / CYCLES_PER_US());
+    pack32(out + 4, time.scheduled / CYCLES_PER_US());
 }
 
 uint32_t task_timing_encode(task_timing_id_t id, bool failure, uint32_t after,
