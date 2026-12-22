@@ -8,7 +8,7 @@
 #include "sts3215_protocol.h"
 
 #define RX_CAPACITY 256U
-#define UART_BAUD 1000000U
+#define MOTOR_UART_BAUD_BPS 1000000U
 typedef struct
 {
     USART_TypeDef *uart;
@@ -224,7 +224,7 @@ void motor_dma_init(motor_bus_id_t bus)
         GPIOA->CRH = (GPIOA->CRH & ~(GPIO_CRH_MODE9 | GPIO_CRH_CNF9)) | GPIO_CRH_MODE9_0
                      | GPIO_CRH_MODE9_1 | GPIO_CRH_CNF9_1;
         GPIOA->CRH = (GPIOA->CRH & ~(GPIO_CRH_MODE10 | GPIO_CRH_CNF10)) | GPIO_CRH_CNF10_0;
-        p->uart->BRR = (board_apb2_clock_hz() + UART_BAUD / 2U) / UART_BAUD;
+        p->uart->BRR = (board_apb2_clock_hz() + MOTOR_UART_BAUD_BPS / 2U) / MOTOR_UART_BAUD_BPS;
     }
     else
     {
@@ -234,7 +234,7 @@ void motor_dma_init(motor_bus_id_t bus)
         GPIOB->CRH =
             (GPIOB->CRH & ~(GPIO_CRH_MODE10 | GPIO_CRH_CNF10 | GPIO_CRH_MODE11 | GPIO_CRH_CNF11))
             | GPIO_CRH_MODE10_0 | GPIO_CRH_MODE10_1 | GPIO_CRH_CNF10_1 | GPIO_CRH_CNF11_0;
-        p->uart->BRR = (board_apb1_clock_hz() + UART_BAUD / 2U) / UART_BAUD;
+        p->uart->BRR = (board_apb1_clock_hz() + MOTOR_UART_BAUD_BPS / 2U) / MOTOR_UART_BAUD_BPS;
     }
     p->uart->CR3 = USART_CR3_EIE;
     p->uart->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE | USART_CR1_IDLEIE | USART_CR1_PEIE;
