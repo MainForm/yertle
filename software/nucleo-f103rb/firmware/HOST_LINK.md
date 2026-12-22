@@ -7,7 +7,7 @@ motor IDs/calibration and all binary message layouts remain unchanged.
 
 ## Configuration
 
-- Firmware: `HOST_UART_BAUD` in `include/host_uart.h`.
+- Firmware: `HOST_UART_BAUD_BPS` in `include/host_uart.h`.
 - PC CLI and API: `yertle::kHostBaud` in each project's `include/protocol.hpp`.
 - Public `Client(port)` and `serialTransport(port)` use that default. An explicit
   baud argument still overrides the API default; it must match the firmware.

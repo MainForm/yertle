@@ -52,7 +52,7 @@ void host_uart_init(void)
     /* PA3: USART2_RX, floating input. */
     GPIOA->CRL = (GPIOA->CRL & ~(GPIO_CRL_MODE3 | GPIO_CRL_CNF3)) | GPIO_CRL_CNF3_0;
 
-    USART2->BRR = (board_apb1_clock_hz() + (HOST_UART_BAUD / 2U)) / HOST_UART_BAUD;
+    USART2->BRR = (board_apb1_clock_hz() + (HOST_UART_BAUD_BPS / 2U)) / HOST_UART_BAUD_BPS;
     USART2->CR3 = 0U;
     USART2->CR1 = USART_CR1_TE | USART_CR1_UE;
     tx_stats = uart_diagnostics_port(1U);

@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 /* PC/RPi and firmware must use the same 8N1 host-link baud rate. */
-#define HOST_UART_BAUD 1000000U
+#define HOST_UART_BAUD_BPS 1000000U
 
 /* USART2 transport for the binary PC/RPi host link. */
 void host_uart_init(void);
