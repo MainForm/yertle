@@ -11,13 +11,13 @@
 void actuator_task(void *argument)
 {
     (void)argument;
-    TickType_t last_wake = xTaskGetTickCount();
+    TickType_t last_wake_tick = xTaskGetTickCount();
 
     for (;;)
     {
         task_timing_begin(TIMING_ACTUATOR, ACTUATOR_DISPATCH);
         motor_control_service();
         task_timing_end(TIMING_ACTUATOR, 0U);
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(ACTUATOR_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_tick, pdMS_TO_TICKS(ACTUATOR_PERIOD_MS));
     }
 }
