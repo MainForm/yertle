@@ -81,7 +81,7 @@ static bool erased(const uint8_t *b)
 }
 static bool calibration_scan(latest_t *latest)
 {
-    memset(latest, 0, sizeof *latest);
+    (void)memset(latest, 0, sizeof *latest);
     uint8_t b[RECORD_BYTES];
     for (uint32_t offset = 0; offset < CALIBRATION_FLASH_BYTES; offset += RECORD_BYTES)
     {
@@ -180,7 +180,7 @@ bool calibration_store_save(const calibration_snapshot_t *setting)
             }
         }
     }
-    memset(b, 255, sizeof b);
+    (void)memset(b, 255, sizeof b);
     ypwm_put32(b, RECORD_MAGIC);
     ypwm_put16(b + 4, RECORD_VERSION);
     ypwm_put16(b + 6, setting->valid_mask);
@@ -213,11 +213,11 @@ static calibration_snapshot_t cached;
 static uint8_t pending[12][2], pending_mask[12];
 void calibration_cache_init(void)
 {
-    memset(&cached, 0, sizeof cached);
-    memset(pending_mask, 0, sizeof pending_mask);
+    (void)memset(&cached, 0, sizeof cached);
+    (void)memset(pending_mask, 0, sizeof pending_mask);
     if (calibration_store_load(&cached) != CALIBRATION_VALID)
     {
-        memset(&cached, 0, sizeof cached);
+        (void)memset(&cached, 0, sizeof cached);
     }
 }
 bool calibration_cache_invalidate(uint8_t id)
