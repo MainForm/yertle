@@ -20,35 +20,45 @@ static int16_t unpack_be16(const uint8_t *data)
 bool imu_device_init(imu_device_t *device)
 {
     device->ready = false;
-    if (!imu_i2c_init()) {
+    if (!imu_i2c_init())
+    {
         device->failure = imu_i2c_last_failure();
         return false;
     }
 
     uint8_t who_am_i = 0U;
-    if (!imu_i2c_read(MPU_ADDRESS, REG_WHO_AM_I, &who_am_i, 1U)) {
+    if (!imu_i2c_read(MPU_ADDRESS, REG_WHO_AM_I, &who_am_i, 1U))
+    {
         device->failure = imu_i2c_last_failure();
         return false;
     }
-    if (who_am_i != MPU_ADDRESS) {
+    if (who_am_i != MPU_ADDRESS)
+    {
         imu_i2c_unexpected_identity(who_am_i);
         device->failure = imu_i2c_last_failure();
         return false;
     }
-    device->ready = imu_i2c_write(MPU_ADDRESS, REG_PWR_MGMT_1, 0x01U) &&
-                    imu_i2c_write(MPU_ADDRESS, REG_CONFIG, 0x03U) &&
-                    imu_i2c_write(MPU_ADDRESS, REG_SMPLRT_DIV, 0x09U) &&
-                    imu_i2c_write(MPU_ADDRESS, REG_GYRO_CONFIG, 0x00U) &&
-                    imu_i2c_write(MPU_ADDRESS, REG_ACCEL_CONFIG, 0x00U);
-    if (!device->ready) device->failure = imu_i2c_last_failure();
+    device->ready = imu_i2c_write(MPU_ADDRESS, REG_PWR_MGMT_1, 0x01U)
+                    && imu_i2c_write(MPU_ADDRESS, REG_CONFIG, 0x03U)
+                    && imu_i2c_write(MPU_ADDRESS, REG_SMPLRT_DIV, 0x09U)
+                    && imu_i2c_write(MPU_ADDRESS, REG_GYRO_CONFIG, 0x00U)
+                    && imu_i2c_write(MPU_ADDRESS, REG_ACCEL_CONFIG, 0x00U);
+    if (!device->ready)
+    {
+        device->failure = imu_i2c_last_failure();
+    }
     return device->ready;
 }
 
 bool imu_device_read(imu_device_t *device, imu_raw_sample_t *sample)
 {
     uint8_t bytes[14];
-    if (sample == NULL || !device->ready) return false;
-    if (!imu_i2c_read(MPU_ADDRESS, REG_ACCEL_XOUT_H, bytes, sizeof(bytes))) {
+    if (sample == NULL || !device->ready)
+    {
+        return false;
+    }
+    if (!imu_i2c_read(MPU_ADDRESS, REG_ACCEL_XOUT_H, bytes, sizeof(bytes)))
+    {
         device->failure = imu_i2c_last_failure();
         device->ready = false;
         return false;
