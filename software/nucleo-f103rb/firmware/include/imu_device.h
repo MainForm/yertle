@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 /* MPU-6050 raw values at +/-2 g and +/-250 deg/s. */
-typedef struct {
+typedef struct
+{
     int16_t accel_x;
     int16_t accel_y;
     int16_t accel_z;
@@ -15,13 +16,15 @@ typedef struct {
     int16_t gyro_z;
 } imu_raw_sample_t;
 
-typedef struct {
+typedef struct
+{
     uint32_t sequence, transfer_us, stage_us;
     uint16_t sr1, sr2, cr1, pin_levels;
     uint8_t operation, stage, reason, reg, detail;
 } imu_i2c_failure_t;
 
-typedef struct {
+typedef struct
+{
     bool ready;
     imu_i2c_failure_t failure;
 } imu_device_t;
