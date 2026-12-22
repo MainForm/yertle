@@ -68,7 +68,7 @@ bool motor_failure_get(unsigned b, bool first, motor_failure_snapshot_t *out)
             return out->meta[0] != 0U;
         }
     }
-    memset(out, 0, sizeof *out);
+    (void)memset(out, 0, sizeof *out);
     return false;
 }
 static volatile uint32_t bus_transport[2][16], bus_reasons[2][DIAG_REASON_COUNT];
@@ -406,8 +406,8 @@ void uart_diagnostics_send(void *context, uart_diag_sender_t send)
     pack(payload, uptime);
     pack(&payload[4], txlen);
     pack(&payload[8], rxlen);
-    memcpy(&payload[12], tx, 16);
-    memcpy(&payload[28], rx, 16);
+    (void)memcpy(&payload[12], tx, 16);
+    (void)memcpy(&payload[28], rx, 16);
     for (unsigned i = 0; i < 5; ++i)
     {
         pack(&payload[44 + i * 4], registers[i]);
@@ -449,7 +449,7 @@ void uart_diagnostics_send_motor_buses(void *context, uart_diag_sender_t send,
         const uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
         for (unsigned section = 0; section < 5U; ++section)
         {
-            memset(p, 0, sizeof p);
+            (void)memset(p, 0, sizeof p);
             p[0] = 1U;
             p[1] = (uint8_t)(b ? 3U : 1U);
             p[2] = (uint8_t)section;
@@ -533,7 +533,7 @@ void uart_diagnostics_send_motor_buses(void *context, uart_diag_sender_t send,
             (void)motor_failure_get(b, kind == 0U, &failure);
             for (unsigned half = 0; half < 2U; ++half)
             {
-                memset(p, 0, sizeof p);
+                (void)memset(p, 0, sizeof p);
                 p[0] = 1U;
                 p[1] = (uint8_t)(b ? 3U : 1U);
                 p[2] = (uint8_t)(5U + kind * 2U + half);
