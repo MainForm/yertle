@@ -253,7 +253,7 @@ motor_device_status_t motor_device_read_position_offset(uint8_t id, motor_positi
     {
         return MOTOR_DEVICE_INVALID_ARGUMENT;
     }
-    memset(offset, 0, sizeof(*offset));
+    (void)memset(offset, 0, sizeof(*offset));
     if (!take_bus())
     {
         return bus_mutex == NULL ? MOTOR_DEVICE_NOT_INITIALIZED : MOTOR_DEVICE_BUSY;
@@ -330,7 +330,7 @@ static motor_register_status_t read_register_timed(uint8_t id, uint8_t address, 
                                                    motor_register_data_t *result,
                                                    uint32_t timeout_ms, bool observe_calibration)
 {
-    memset(result, 0, sizeof(*result));
+    (void)memset(result, 0, sizeof(*result));
     register_io_detail = MOTOR_IO_NONE;
 
     motor_register_status_t status = MOTOR_REGISTER_REPLY_ERROR;
@@ -389,7 +389,7 @@ static motor_register_status_t read_register_timed(uint8_t id, uint8_t address, 
                 /* ParseReply validates the complete checksum but only copies
                  * eight data bytes. Copy the validated raw frame, not that
                  * truncated vendor structure, for reads up to 32 bytes. */
-                memcpy(result->data, &rx_frame[5], length);
+                (void)memcpy(result->data, &rx_frame[5], length);
                 motor_diagnostics_record(DIAG_VALID_REPLY);
                 status = (!observe_calibration
                           || calibration_cache_observe(id, address, result->data, length))
@@ -415,7 +415,7 @@ motor_register_status_t motor_device_read_register(uint8_t id, uint8_t address, 
     {
         return MOTOR_REGISTER_REPLY_ERROR;
     }
-    memset(result, 0, sizeof(*result));
+    (void)memset(result, 0, sizeof(*result));
     if (!motor_register_request_valid(id, address, length))
     {
         return MOTOR_REGISTER_REPLY_ERROR;
@@ -1201,7 +1201,7 @@ motor_device_status_t motor_device_read_feedback(motor_feedback_set_t *feedback)
         return bus_mutex == NULL ? MOTOR_DEVICE_NOT_INITIALIZED : MOTOR_DEVICE_BUSY;
     }
 
-    memset(feedback, 0, sizeof(*feedback));
+    (void)memset(feedback, 0, sizeof(*feedback));
     for (uint8_t index = 0U; index < YERTLE_MOTOR_COUNT; ++index)
     {
         feedback->motor[index].id = motor_ids[index];
