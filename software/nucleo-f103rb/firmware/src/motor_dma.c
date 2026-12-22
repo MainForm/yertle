@@ -252,7 +252,7 @@ bool motor_dma_start(motor_bus_id_t bus, const uint8_t *data, size_t length)
     {
         return false;
     }
-    memcpy(p->tx_buffer, data, length);
+    (void)memcpy(p->tx_buffer, data, length);
     p->rx_accounted = 0;
     p->rx_consumed = 0;
     p->tx_length = (uint32_t)length;
