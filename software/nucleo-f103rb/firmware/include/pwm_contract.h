@@ -53,7 +53,8 @@
 #define YPWM_STATUS_PERIOD_MS 100U
 #define YPWM_STATUS_PHASE_FAILED 6U
 /* Wire phase 1 reports position READY/ACTIVE. */
-enum motor_control_phase {
+enum motor_control_phase
+{
     MOTOR_CONTROL_BOOT = 0,
     MOTOR_CONTROL_READY = 3,
     MOTOR_CONTROL_ACTIVE,
@@ -61,22 +62,69 @@ enum motor_control_phase {
     MOTOR_CONTROL_FAILED = YPWM_STATUS_PHASE_FAILED,
     MOTOR_CONTROL_REGISTER_WRITE = 10
 };
-enum ypwm_reason { YPWM_REASON_NONE,YPWM_REASON_RELEASE,YPWM_REASON_TTL,
-    YPWM_REASON_SENSOR,YPWM_REASON_CURRENT,YPWM_REASON_TRAVEL,YPWM_REASON_SPEED,
-    YPWM_REASON_DRIVER,YPWM_REASON_LINK,YPWM_REASON_SESSION,YPWM_REASON_MODE,
-    YPWM_REASON_THERMAL_VOLTAGE,YPWM_REASON_DEADLINE,
-    YPWM_REASON_FLASH_READ,YPWM_REASON_ROLLBACK_FAILED,YPWM_REASON_CALIBRATION,
-    YPWM_REASON_MODE_MIXED, YPWM_REASON_MODE_UNVERIFIED };
-enum ypwm_error { YPWM_OK=0,YPWM_INVALID_STATE=5,YPWM_INVALID_PAYLOAD=8,
-    YPWM_BUSY=11,YPWM_MODE_FAILED=14,YPWM_STALE_EPOCH=18,YPWM_OLD_COMMAND=19,
-    YPWM_FLASH_READ_FAILED=20,YPWM_ROLLBACK_FAILED=21,YPWM_PWM_MODE_REQUIRED=22,
-    YPWM_REGISTER_WRITE_ACTIVE=23,YPWM_REGISTER_WRITE_REQUIRED=24,YPWM_TORQUE_OFF_UNVERIFIED=25 };
-static inline uint16_t ypwm_u16(const uint8_t *p) { return (uint16_t)p[0]|(uint16_t)((uint16_t)p[1]<<8); }
-static inline uint32_t ypwm_u32(const uint8_t *p) { return (uint32_t)ypwm_u16(p)|((uint32_t)ypwm_u16(p+2)<<16); }
-static inline void ypwm_put16(uint8_t *p,uint16_t v) { p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8); }
-static inline void ypwm_put32(uint8_t *p,uint32_t v) { ypwm_put16(p,(uint16_t)v);ypwm_put16(p+2,(uint16_t)(v>>16)); }
-static inline bool ypwm_single(uint16_t m) { return m && !(m&(uint16_t)(m-1U)) && !(m&~YPWM_ALL_MASK); }
-static inline bool ypwm_mask(uint16_t m) { return m && !(m&~YPWM_ALL_MASK); }
+enum ypwm_reason
+{
+    YPWM_REASON_NONE,
+    YPWM_REASON_RELEASE,
+    YPWM_REASON_TTL,
+    YPWM_REASON_SENSOR,
+    YPWM_REASON_CURRENT,
+    YPWM_REASON_TRAVEL,
+    YPWM_REASON_SPEED,
+    YPWM_REASON_DRIVER,
+    YPWM_REASON_LINK,
+    YPWM_REASON_SESSION,
+    YPWM_REASON_MODE,
+    YPWM_REASON_THERMAL_VOLTAGE,
+    YPWM_REASON_DEADLINE,
+    YPWM_REASON_FLASH_READ,
+    YPWM_REASON_ROLLBACK_FAILED,
+    YPWM_REASON_CALIBRATION,
+    YPWM_REASON_MODE_MIXED,
+    YPWM_REASON_MODE_UNVERIFIED
+};
+enum ypwm_error
+{
+    YPWM_OK = 0,
+    YPWM_INVALID_STATE = 5,
+    YPWM_INVALID_PAYLOAD = 8,
+    YPWM_BUSY = 11,
+    YPWM_MODE_FAILED = 14,
+    YPWM_STALE_EPOCH = 18,
+    YPWM_OLD_COMMAND = 19,
+    YPWM_FLASH_READ_FAILED = 20,
+    YPWM_ROLLBACK_FAILED = 21,
+    YPWM_PWM_MODE_REQUIRED = 22,
+    YPWM_REGISTER_WRITE_ACTIVE = 23,
+    YPWM_REGISTER_WRITE_REQUIRED = 24,
+    YPWM_TORQUE_OFF_UNVERIFIED = 25
+};
+static inline uint16_t ypwm_u16(const uint8_t *p)
+{
+    return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8);
+}
+static inline uint32_t ypwm_u32(const uint8_t *p)
+{
+    return (uint32_t)ypwm_u16(p) | ((uint32_t)ypwm_u16(p + 2) << 16);
+}
+static inline void ypwm_put16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+static inline void ypwm_put32(uint8_t *p, uint32_t v)
+{
+    ypwm_put16(p, (uint16_t)v);
+    ypwm_put16(p + 2, (uint16_t)(v >> 16));
+}
+static inline bool ypwm_single(uint16_t m)
+{
+    return m && !(m & (uint16_t)(m - 1U)) && !(m & ~YPWM_ALL_MASK);
+}
+static inline bool ypwm_mask(uint16_t m)
+{
+    return m && !(m & ~YPWM_ALL_MASK);
+}
 static inline bool ypwm_motor_selected(uint16_t mask, uint8_t id)
 {
     return id >= 1U && id <= YPWM_MOTOR_COUNT && (mask & (1U << (id - 1U)));
@@ -87,7 +135,9 @@ static inline uint8_t ypwm_expected_servo_mode(uint8_t backend)
     return backend == YPWM_PID ? 2U : 0U;
 }
 /* Host int16 two's complement is NOT the servo's signed-magnitude wire value. */
-static inline uint16_t ypwm_servo_word(int16_t v) {
-    const int32_t w=v;return (uint16_t)(w<0?(-w)|0x0400:w);
+static inline uint16_t ypwm_servo_word(int16_t v)
+{
+    const int32_t w = v;
+    return (uint16_t)(w < 0 ? (-w) | 0x0400 : w);
 }
 #endif
