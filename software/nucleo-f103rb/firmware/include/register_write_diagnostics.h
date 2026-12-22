@@ -17,7 +17,7 @@ static inline void register_write_diag_encode(uint8_t *p, uint16_t sequence,
                                               const motor_register_write_report_t *r,
                                               uint32_t completed, uint32_t failed)
 {
-    memset(p, 0, REGISTER_WRITE_DIAGNOSTICS_LENGTH);
+    (void)memset(p, 0, REGISTER_WRITE_DIAGNOSTICS_LENGTH);
     p[0] = 2U;
     p[1] = 1U | (r->target_write_attempted ? 2U : 0U) | (r->lock_restore_attempted ? 4U : 0U)
            | (r->lock_restore_verified ? 8U : 0U) | (r->lock_deadline_exhausted ? 16U : 0U);
