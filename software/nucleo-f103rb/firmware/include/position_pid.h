@@ -22,8 +22,8 @@ position_pid_config_t position_pid_default_config(void);
  * mapping. All twelve IDs are reversed for the supported bench robot.
  * Invalid motor IDs return 0, rejected by position_pid_step (never guessed). */
 int8_t position_pid_motor_polarity(uint8_t motor_id);
-void position_pid_reset(position_pid_t *pid, float measured);
+void position_pid_reset(position_pid_t *pid, float measured_raw);
 /* Direct goal minus measured position; no Speed/ACC reference generator. */
-bool position_pid_step(position_pid_t *pid, const position_pid_config_t *config, uint16_t goal,
-                       int16_t measured, float dt_s, int16_t *duty);
+bool position_pid_step(position_pid_t *pid, const position_pid_config_t *config, uint16_t goal_raw,
+                       int16_t measured_raw, float dt_s, int16_t *duty);
 #endif
