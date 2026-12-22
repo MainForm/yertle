@@ -12,7 +12,14 @@
 #define HOST_TX_TIMEOUT_MS 20U
 #define HOST_TX_DMA_FLAGS (DMA_ISR_TCIF7 | DMA_ISR_TEIF7)
 
-typedef enum { TX_IDLE, TX_DMA_ACTIVE, TX_WAIT_TC, TX_DONE, TX_DMA_ERROR } tx_state_t;
+typedef enum
+{
+    TX_IDLE,
+    TX_DMA_ACTIVE,
+    TX_WAIT_TC,
+    TX_DONE,
+    TX_DMA_ERROR
+} tx_state_t;
 static volatile tx_state_t tx_state;
 static TaskHandle_t volatile tx_owner;
 static volatile uart_isr_stats_t *tx_stats;
@@ -40,11 +47,10 @@ void host_uart_init(void)
     (void)RCC->AHBENR;
 
     /* PA2: USART2_TX, alternate-function push-pull, 50 MHz. */
-    GPIOA->CRL = (GPIOA->CRL & ~(GPIO_CRL_MODE2 | GPIO_CRL_CNF2)) |
-                 GPIO_CRL_MODE2_0 | GPIO_CRL_MODE2_1 | GPIO_CRL_CNF2_1;
+    GPIOA->CRL = (GPIOA->CRL & ~(GPIO_CRL_MODE2 | GPIO_CRL_CNF2)) | GPIO_CRL_MODE2_0
+                 | GPIO_CRL_MODE2_1 | GPIO_CRL_CNF2_1;
     /* PA3: USART2_RX, floating input. */
-    GPIOA->CRL = (GPIOA->CRL & ~(GPIO_CRL_MODE3 | GPIO_CRL_CNF3)) |
-                 GPIO_CRL_CNF3_0;
+    GPIOA->CRL = (GPIOA->CRL & ~(GPIO_CRL_MODE3 | GPIO_CRL_CNF3)) | GPIO_CRL_CNF3_0;
 
     USART2->BRR = (board_apb1_clock_hz() + (HOST_UART_BAUD / 2U)) / HOST_UART_BAUD;
     USART2->CR3 = 0U;
@@ -61,11 +67,17 @@ void host_uart_init(void)
 static void take_dma_result(void)
 {
     const uint32_t flags = DMA1->ISR & HOST_TX_DMA_FLAGS;
-    if (tx_state != TX_DMA_ACTIVE || !flags) return;
+    if (tx_state != TX_DMA_ACTIVE || !flags)
+    {
+        return;
+    }
     disable_tx_dma();
-    if (flags & DMA_ISR_TEIF7) {
+    if (flags & DMA_ISR_TEIF7)
+    {
         tx_state = TX_DMA_ERROR;
-    } else {
+    }
+    else
+    {
         /* DMA complete only means the final byte reached DR. */
         tx_state = TX_WAIT_TC;
         USART2->CR1 |= USART_CR1_TCIE;
@@ -74,7 +86,8 @@ static void take_dma_result(void)
 
 static void take_wire_result(uint32_t status)
 {
-    if (tx_state == TX_WAIT_TC && (status & USART_SR_TC)) {
+    if (tx_state == TX_WAIT_TC && (status & USART_SR_TC))
+    {
         USART2->CR1 &= ~USART_CR1_TCIE;
         tx_state = TX_DONE;
     }
@@ -91,25 +104,41 @@ void DMA1_Channel7_IRQHandler(void)
 {
     const uint32_t started = DWT->CYCCNT;
     /* Spurious pending IRQ after abort has no owner and cannot complete a frame. */
-    if (tx_state == TX_DMA_ACTIVE) {
+    if (tx_state == TX_DMA_ACTIVE)
+    {
         take_dma_result();
         take_wire_result(USART2->SR);
-        if (tx_state == TX_DONE || tx_state == TX_DMA_ERROR) notify_tx_owner();
+        if (tx_state == TX_DONE || tx_state == TX_DMA_ERROR)
+        {
+            notify_tx_owner();
+        }
     }
     uart_isr_timing_finish(tx_stats, started);
 }
 
 void host_uart_tx_irq(uint32_t status)
 {
-    if (tx_state != TX_WAIT_TC) return;
+    if (tx_state != TX_WAIT_TC)
+    {
+        return;
+    }
     take_wire_result(status);
-    if (tx_state == TX_DONE) notify_tx_owner();
+    if (tx_state == TX_DONE)
+    {
+        notify_tx_owner();
+    }
 }
 
 bool host_uart_write_bytes(const uint8_t *data, size_t length)
 {
-    if (length == 0U) return true;
-    if (data == NULL || length > UINT16_MAX) return false;
+    if (length == 0U)
+    {
+        return true;
+    }
+    if (data == NULL || length > UINT16_MAX)
+    {
+        return false;
+    }
     const TickType_t started = xTaskGetTickCount();
     const TickType_t limit = pdMS_TO_TICKS(HOST_TX_TIMEOUT_MS);
     (void)ulTaskNotifyTake(pdTRUE, 0U);
@@ -132,9 +161,13 @@ bool host_uart_write_bytes(const uint8_t *data, size_t length)
     USART2->CR3 |= USART_CR3_DMAT;
     taskEXIT_CRITICAL();
 
-    while (tx_state != TX_DONE && tx_state != TX_DMA_ERROR) {
+    while (tx_state != TX_DONE && tx_state != TX_DMA_ERROR)
+    {
         const TickType_t elapsed = xTaskGetTickCount() - started;
-        if (elapsed >= limit) break;
+        if (elapsed >= limit)
+        {
+            break;
+        }
         (void)ulTaskNotifyTake(pdTRUE, limit - elapsed);
     }
 
@@ -152,8 +185,14 @@ bool host_uart_write_bytes(const uint8_t *data, size_t length)
     NVIC_ClearPendingIRQ(DMA1_Channel7_IRQn);
     taskEXIT_CRITICAL();
 
-    if (left <= length) uart_diagnostics_tx_bytes(1U, (uint32_t)length - left);
-    if (!sent) uart_diagnostics_timeout(1U);
+    if (left <= length)
+    {
+        uart_diagnostics_tx_bytes(1U, (uint32_t)length - left);
+    }
+    if (!sent)
+    {
+        uart_diagnostics_timeout(1U);
+    }
     return sent;
 }
 
