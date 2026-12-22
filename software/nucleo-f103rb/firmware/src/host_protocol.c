@@ -149,7 +149,7 @@ typedef struct
     motor_register_result_t register_read;
     motor_position_offsets_t offsets;
     uint8_t offset_index, offset_attempts;
-    TickType_t next_offset_attempt;
+    TickType_t next_offset_attempt_tick;
     register_write_cache_t write_cache[YERTLE_WRITE_CACHE_CAPACITY];
     bool has_write_diagnostic;
     uint8_t last_write_diagnostic[REGISTER_WRITE_DIAGNOSTICS_LENGTH];
@@ -157,7 +157,7 @@ typedef struct
     host_fsm_state_t state;
     TickType_t last_host_heartbeat_tick;
     TickType_t last_idle_monitor_tick;
-    TickType_t task_timing_requested_at, task_timing_sent_at;
+    TickType_t task_timing_requested_tick, task_timing_sent_tick;
     bool task_timing_enabled;
     uint8_t task_timing_next;
     uint32_t task_timing_seq[TIMING_TASK_COUNT], task_timing_failure_seq;
@@ -314,15 +314,16 @@ static void service_result_tx(protocol_context_t *context)
         return;
     }
     pending_result_t *result = &context->results[context->result_head];
-    const TickType_t now = xTaskGetTickCount();
-    if ((TickType_t)(now - result->created_tick) >= pdMS_TO_TICKS(YERTLE_RESULT_MAX_AGE_MS))
+    const TickType_t now_tick = xTaskGetTickCount();
+    if ((TickType_t)(now_tick - result->created_tick) >= pdMS_TO_TICKS(YERTLE_RESULT_MAX_AGE_MS))
     {
         ++context->result_dropped;
         remove_result(context);
         return;
     }
     if (result->attempts != 0U
-        && (TickType_t)(now - result->last_attempt_tick) < pdMS_TO_TICKS(YERTLE_RESULT_RETRY_MS))
+        && (TickType_t)(now_tick - result->last_attempt_tick)
+               < pdMS_TO_TICKS(YERTLE_RESULT_RETRY_MS))
     {
         return;
     }
@@ -486,7 +487,7 @@ static bool start_position_offsets(protocol_context_t *context, uint16_t sequenc
     }
     context->offset_index = 0U;
     context->offset_attempts = 0U;
-    context->next_offset_attempt = xTaskGetTickCount();
+    context->next_offset_attempt_tick = xTaskGetTickCount();
     context->offsets_job_active = true;
     return true;
 }
@@ -502,12 +503,13 @@ static void service_position_offsets(protocol_context_t *context)
      * unread IDs busy in the correlated partial result. */
     if (register_access_allowed() && motor_control_position_ready())
     {
-        const TickType_t now = xTaskGetTickCount();
-        if ((int32_t)(now - context->next_offset_attempt) < 0)
+        const TickType_t now_tick = xTaskGetTickCount();
+        if ((int32_t)(now_tick - context->next_offset_attempt_tick) < 0)
         {
             return;
         }
-        context->next_offset_attempt = now + pdMS_TO_TICKS(YERTLE_OFFSET_ATTEMPT_PERIOD_MS);
+        context->next_offset_attempt_tick =
+            now_tick + pdMS_TO_TICKS(YERTLE_OFFSET_ATTEMPT_PERIOD_MS);
         const uint8_t index = context->offset_index;
         motor_position_offset_t *offset = &context->offsets.motor[index];
         const motor_device_status_t status = motor_device_read_position_offset(index + 1U, offset);
@@ -631,12 +633,12 @@ static void handle_motor_register_write(protocol_context_t *context, uint16_t se
         return;
     }
     int free_slot = -1;
-    const TickType_t now = xTaskGetTickCount();
+    const TickType_t now_tick = xTaskGetTickCount();
     for (unsigned i = 0U; i < YERTLE_WRITE_CACHE_CAPACITY; ++i)
     {
         register_write_cache_t *cached = &context->write_cache[i];
         if (cached->valid && cached->complete
-            && (TickType_t)(now - cached->completed_tick)
+            && (TickType_t)(now_tick - cached->completed_tick)
                    >= pdMS_TO_TICKS(YERTLE_WRITE_CACHE_LIFETIME_MS))
         {
             cached->valid = false;
@@ -674,8 +676,9 @@ static void handle_motor_register_write(protocol_context_t *context, uint16_t se
         {
             if (context->write_cache[i].complete
                 && (free_slot < 0
-                    || (TickType_t)(now - context->write_cache[i].completed_tick)
-                           > (TickType_t)(now - context->write_cache[free_slot].completed_tick)))
+                    || (TickType_t)(now_tick - context->write_cache[i].completed_tick)
+                           > (TickType_t)(now_tick
+                                          - context->write_cache[free_slot].completed_tick)))
             {
                 free_slot = (int)i;
             }
@@ -868,21 +871,22 @@ static void try_enter_control_ready(protocol_context_t *context)
 
 static void expire_host_link(protocol_context_t *context)
 {
-    const TickType_t now = xTaskGetTickCount();
+    const TickType_t now_tick = xTaskGetTickCount();
     /* An ARMED/leased controller requires accepted heartbeat RX. Idle monitor
      * queries may keep the link alive, but NEVER establish/renew an ARM lease.
      * Expire before telemetry; local TX cannot prove host liveness. */
-    TickType_t age = (TickType_t)(now - context->last_host_heartbeat_tick);
+    TickType_t age_ticks = (TickType_t)(now_tick - context->last_host_heartbeat_tick);
     if (context->state == HOST_FSM_DISARMED && !context->lease_established
         && context->idle_monitor_seen)
     {
-        const TickType_t monitor_age = (TickType_t)(now - context->last_idle_monitor_tick);
-        if (monitor_age < age)
+        const TickType_t monitor_age_ticks =
+            (TickType_t)(now_tick - context->last_idle_monitor_tick);
+        if (monitor_age_ticks < age_ticks)
         {
-            age = monitor_age;
+            age_ticks = monitor_age_ticks;
         }
     }
-    if (context->host_connected && age >= pdMS_TO_TICKS(YERTLE_HOST_TIMEOUT_MS))
+    if (context->host_connected && age_ticks >= pdMS_TO_TICKS(YERTLE_HOST_TIMEOUT_MS))
     {
         if (context->state == HOST_FSM_ARMED)
         {
@@ -1149,7 +1153,7 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
         context->task_timing_enabled = (sensor_options & TASK_TIMING_REQUEST) != 0U;
         if (context->task_timing_enabled)
         {
-            context->task_timing_requested_at = xTaskGetTickCount();
+            context->task_timing_requested_tick = xTaskGetTickCount();
         }
         motor_feedback_set_t feedback;
         imu_feedback_t imu;
@@ -1264,11 +1268,11 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
 
 static void process_host_rx(protocol_context_t *context)
 {
-    const TickType_t started = xTaskGetTickCount();
+    const TickType_t started_tick = xTaskGetTickCount();
     unsigned bytes = 0U, frames = 0U;
     while (context->result_count < YERTLE_RESULT_QUEUE_CAPACITY && bytes < YERTLE_RX_BYTES_PER_CYCLE
            && frames < YERTLE_RX_FRAMES_PER_CYCLE
-           && (TickType_t)(xTaskGetTickCount() - started) < pdMS_TO_TICKS(YERTLE_RX_BUDGET_MS))
+           && (TickType_t)(xTaskGetTickCount() - started_tick) < pdMS_TO_TICKS(YERTLE_RX_BUDGET_MS))
     {
         uint8_t byte;
         bool discontinuity = false;
@@ -1367,9 +1371,9 @@ static bool service_optical_failure(protocol_context_t *context)
 {
     static TickType_t next;
     static bool paced;
-    const TickType_t now = xTaskGetTickCount();
+    const TickType_t now_tick = xTaskGetTickCount();
     if (!context->host_connected || context->result_count || context->register_job_active
-        || (paced && (int32_t)(now - next) < 0))
+        || (paced && (int32_t)(now_tick - next) < 0))
     {
         return false;
     }
@@ -1396,15 +1400,15 @@ static void report_host_state(protocol_context_t *context)
 
 static void service_task_timing(protocol_context_t *context)
 {
-    const TickType_t now = xTaskGetTickCount();
+    const TickType_t now_tick = xTaskGetTickCount();
     if (!context->host_connected || !context->task_timing_enabled || context->result_count
-        || now - context->task_timing_requested_at >= pdMS_TO_TICKS(500U)
-        || now - context->task_timing_sent_at < pdMS_TO_TICKS(100U))
+        || now_tick - context->task_timing_requested_tick >= pdMS_TO_TICKS(500U)
+        || now_tick - context->task_timing_sent_tick < pdMS_TO_TICKS(100U))
     {
         return;
     }
 
-    context->task_timing_sent_at = now;
+    context->task_timing_sent_tick = now_tick;
     uint8_t payload[TASK_TIMING_PAYLOAD_SIZE];
     uint32_t sequence =
         task_timing_encode(TIMING_SENSOR, true, context->task_timing_failure_seq, payload);
