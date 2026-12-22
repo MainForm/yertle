@@ -7,10 +7,20 @@
  * in separate storage;
  * host_protocol_task is the diagnostic consumer. Snapshots are best effort,
  * not one globally simultaneous transaction. No diagnostic IRQ masking. */
-enum motor_diag_reason {
-    DIAG_BUILD_FAILED, DIAG_TX_TIMEOUT, DIAG_NO_RESPONSE, DIAG_HEADER_TIMEOUT,
-    DIAG_BODY_TIMEOUT, DIAG_RX_ERROR, DIAG_BAD_LENGTH, DIAG_BAD_CHECKSUM,
-    DIAG_PARSE_ERROR, DIAG_ID_OR_DATA_LENGTH, DIAG_SERVO_FAULT, DIAG_VALID_REPLY,
+enum motor_diag_reason
+{
+    DIAG_BUILD_FAILED,
+    DIAG_TX_TIMEOUT,
+    DIAG_NO_RESPONSE,
+    DIAG_HEADER_TIMEOUT,
+    DIAG_BODY_TIMEOUT,
+    DIAG_RX_ERROR,
+    DIAG_BAD_LENGTH,
+    DIAG_BAD_CHECKSUM,
+    DIAG_PARSE_ERROR,
+    DIAG_ID_OR_DATA_LENGTH,
+    DIAG_SERVO_FAULT,
+    DIAG_VALID_REPLY,
     DIAG_REASON_COUNT
 };
 typedef void (*uart_diag_sender_t)(void *, uint8_t, const uint8_t *, uint16_t);
@@ -22,11 +32,18 @@ void uart_diagnostics_rx_tail_bytes(unsigned port, uint32_t count);
 void uart_diagnostics_rx_buffered(unsigned port, uint32_t count);
 void uart_diagnostics_rx_overflow(unsigned port);
 void uart_diagnostics_timeout(unsigned port);
-enum motor_transport_event {
-    TRANSPORT_TX_STARTED = 2, TRANSPORT_TX_COMPLETE, TRANSPORT_RX_IDLE,
-    TRANSPORT_RX_FULL, TRANSPORT_TX_DMA_ERROR, TRANSPORT_RX_DMA_ERROR,
-    TRANSPORT_SYNC_REQUEST, TRANSPORT_SYNC_COMPLETE,
-    TRANSPORT_FEEDBACK_CYCLE, TRANSPORT_FEEDBACK_COMPLETE
+enum motor_transport_event
+{
+    TRANSPORT_TX_STARTED = 2,
+    TRANSPORT_TX_COMPLETE,
+    TRANSPORT_RX_IDLE,
+    TRANSPORT_RX_FULL,
+    TRANSPORT_TX_DMA_ERROR,
+    TRANSPORT_RX_DMA_ERROR,
+    TRANSPORT_SYNC_REQUEST,
+    TRANSPORT_SYNC_COMPLETE,
+    TRANSPORT_FEEDBACK_CYCLE,
+    TRANSPORT_FEEDBACK_COMPLETE
 };
 void motor_transport_dma_mode(uint32_t capacity);
 void motor_transport_record(enum motor_transport_event event);
@@ -43,5 +60,6 @@ void motor_diagnostics_tx(const uint8_t *data, size_t length);
 void motor_diagnostics_rx_byte(uint8_t byte);
 void motor_diagnostics_masks(uint16_t motion, uint16_t current);
 void uart_diagnostics_send(void *context, uart_diag_sender_t send);
-void uart_diagnostics_send_motor_buses(void *context, uart_diag_sender_t send, uint16_t request_sequence);
+void uart_diagnostics_send_motor_buses(void *context, uart_diag_sender_t send,
+                                       uint16_t request_sequence);
 #endif
