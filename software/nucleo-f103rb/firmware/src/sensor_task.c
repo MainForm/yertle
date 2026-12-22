@@ -62,9 +62,9 @@ void sensor_task(void *argument)
     sensor_devices_t *devices = argument;
     imu_device_t *imu_device = &devices->imu;
     pmw3901_device_t *flow = &devices->optical_flow;
-    TickType_t last_wake = xTaskGetTickCount();
-    TickType_t next_imu_probe = last_wake + pdMS_TO_TICKS(SENSOR_RETRY_MS);
-    TickType_t next_flow_probe = last_wake + pdMS_TO_TICKS(SENSOR_RETRY_MS);
+    TickType_t last_wake_tick = xTaskGetTickCount();
+    TickType_t next_imu_probe_tick = last_wake_tick + pdMS_TO_TICKS(SENSOR_RETRY_MS);
+    TickType_t next_flow_probe_tick = last_wake_tick + pdMS_TO_TICKS(SENSOR_RETRY_MS);
     uint32_t last_imu_failure = imu_device->failure.sequence;
     uint32_t failure_uptime_ms = 0U; /* Zero denotes a failure before the scheduler. */
 
@@ -90,7 +90,7 @@ void sensor_task(void *argument)
 
         imu.sequence = sample.sequence;
         const bool imu_ready = imu_device->ready;
-        if (imu_ready || (int32_t)(xTaskGetTickCount() - next_imu_probe) >= 0)
+        if (imu_ready || (int32_t)(xTaskGetTickCount() - next_imu_probe_tick) >= 0)
         {
             bool initialized = imu_ready;
             if (!initialized)
@@ -109,7 +109,7 @@ void sensor_task(void *argument)
             }
             if (!imu.valid)
             {
-                next_imu_probe = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_RETRY_MS);
+                next_imu_probe_tick = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_RETRY_MS);
             }
         }
 
@@ -132,7 +132,7 @@ void sensor_task(void *argument)
 
         /* The motor/IMU pair is available before any blocking optical work. */
         const TickType_t flow_now = xTaskGetTickCount();
-        if (flow->feedback.ready || (int32_t)(flow_now - next_flow_probe) >= 0)
+        if (flow->feedback.ready || (int32_t)(flow_now - next_flow_probe_tick) >= 0)
         {
             task_timing_phase(TIMING_SENSOR, SENSOR_OPTICAL);
             const uint32_t optical_errors = flow->feedback.errors;
@@ -144,7 +144,7 @@ void sensor_task(void *argument)
             }
             if (!ready)
             {
-                next_flow_probe = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_RETRY_MS);
+                next_flow_probe_tick = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_RETRY_MS);
             }
             if (xSemaphoreTake(feedback_mutex, portMAX_DELAY) == pdTRUE)
             {
@@ -157,11 +157,11 @@ void sensor_task(void *argument)
 
         /* Keep the periodic schedule but skip missed periods after long I/O. */
         const TickType_t period = pdMS_TO_TICKS(SENSOR_PERIOD_MS);
-        const TickType_t elapsed = xTaskGetTickCount() - last_wake;
-        if (elapsed > period)
+        const TickType_t elapsed_ticks = xTaskGetTickCount() - last_wake_tick;
+        if (elapsed_ticks > period)
         {
-            last_wake += (elapsed / period) * period;
+            last_wake_tick += (elapsed_ticks / period) * period;
         }
-        vTaskDelayUntil(&last_wake, period);
+        vTaskDelayUntil(&last_wake_tick, period);
     }
 }
