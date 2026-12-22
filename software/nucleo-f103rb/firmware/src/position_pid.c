@@ -24,7 +24,7 @@ int8_t position_pid_motor_polarity(uint8_t motor_id)
 }
 void position_pid_reset(position_pid_t *pid, float measured_raw)
 {
-    memset(pid, 0, sizeof *pid);
+    (void)memset(pid, 0, sizeof *pid);
     pid->reference = measured_raw;
     pid->previous_position = measured_raw;
     pid->initialized = true;
