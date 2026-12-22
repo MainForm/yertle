@@ -68,7 +68,7 @@ static void pause_rx(void)
  * the F1 SR/DR IDLE-clear sequence competing with DMA for a new byte. */
 void USART2_IRQHandler(void)
 {
-    const uint32_t started = DWT->CYCCNT;
+    const uint32_t started_cycle = DWT->CYCCNT;
     const uint32_t status = USART2->SR;
     if (status & (USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE))
     {
@@ -79,12 +79,12 @@ void USART2_IRQHandler(void)
         uart_diagnostics_rx_error(stats, status, byte);
     }
     host_uart_tx_irq(status);
-    uart_isr_timing_finish(stats, started);
+    uart_isr_timing_finish(stats, started_cycle);
 }
 
 void DMA1_Channel6_IRQHandler(void)
 {
-    const uint32_t started = DWT->CYCCNT;
+    const uint32_t started_cycle = DWT->CYCCNT;
     const uint32_t flags = DMA1->ISR;
     if (flags & DMA_ISR_TCIF6)
     {
@@ -97,7 +97,7 @@ void DMA1_Channel6_IRQHandler(void)
         ++stats->rx_errors;
         host_transport_rx_dma_error();
     }
-    uart_isr_timing_finish(stats, started);
+    uart_isr_timing_finish(stats, started_cycle);
 }
 
 /* Only init/error recovery reconfigures hardware under this brief peripheral-
