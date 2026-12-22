@@ -5,9 +5,9 @@
 /* Signed host duties, ID1..12. ACK is deferred until actuator TX completes.
  * Only all-zero diagnostics may run DISARMED; their ACK does not prove
  * torque OFF (PWM0 can activate servo torque without a global ARM). */
-uint8_t pwm_control_submit_raw(const int16_t duty[12],uint16_t sequence);
-bool pwm_control_take_raw_result(uint16_t *sequence,uint8_t *result);
-bool pwm_control_status(uint8_t bytes[YPWM_STATUS_LENGTH],bool force);
+uint8_t pwm_control_submit_raw(const int16_t duty[12], uint16_t sequence);
+bool pwm_control_take_raw_result(uint16_t *sequence, uint8_t *result);
+bool pwm_control_status(uint8_t bytes[YPWM_STATUS_LENGTH], bool force);
 /* Host-owned consumer, one low-priority frame per host pass. No bus reads. */
 bool pwm_control_take_pid_output(uint8_t bytes[YPWM_PID_OUTPUT_LENGTH]);
 void pwm_control_pid_output_tx_failed(void);
