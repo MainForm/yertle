@@ -176,7 +176,7 @@ enum motor_register_io_detail
 static inline motor_register_write_report_t motor_register_initial_report(void)
 {
     motor_register_write_report_t r;
-    memset(&r, 0, sizeof(r));
+    (void)memset(&r, 0, sizeof(r));
     r.lock_expected = r.lock_actual = r.lock_read_status = r.lock_write_status = 255U;
     r.first_lock_read_status = r.first_lock_write_status = r.first_lock_actual = 255U;
     r.last_read_status = r.last_write_status = r.last_read_address = r.last_write_address = 255U;
