@@ -26,7 +26,7 @@ typedef enum
 typedef struct
 {
     motor_stop_outcome_t outcome;
-    uint32_t started_ms, next_sample_ms, last_sequence, last_stamp;
+    uint32_t started_ms, next_sample_ms, last_sequence, last_feedback_ms;
     uint32_t last_progress_ms[YERTLE_MOTOR_COUNT];
     uint16_t best_error[YERTLE_MOTOR_COUNT];
     uint16_t max_error, unknown_torque;
@@ -57,12 +57,12 @@ typedef struct
                                         const int16_t position[YERTLE_MOTOR_COUNT], uint32_t dt_ms);
     bool (*pause_return)(const void *mode);
     void (*before_off)(const void *mode);
-    void (*failure_snapshot)(const motor_safe_stop_t *stop, uint32_t now, const void *mode);
+    void (*failure_snapshot)(const motor_safe_stop_t *stop, uint32_t now_ms, const void *mode);
     uint16_t (*stall_armed_mask)(const void *mode);
 } motor_safe_stop_ops_t;
 
-void motor_safe_stop_begin(motor_safe_stop_t *stop, uint32_t now, bool return_eligible);
-void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now, uint16_t driven_mask,
+void motor_safe_stop_begin(motor_safe_stop_t *stop, uint32_t now_ms, bool return_eligible);
+void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now_ms, uint16_t driven_mask,
                              const motor_safe_stop_ops_t *ops, const void *mode);
 
 #endif

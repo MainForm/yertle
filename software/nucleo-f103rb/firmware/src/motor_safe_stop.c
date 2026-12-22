@@ -9,17 +9,17 @@
 #define RETURN_FEEDBACK_FAILURE_LIMIT 3U
 #define RETURN_FEEDBACK_MAX_AGE_MS 150U
 
-void motor_safe_stop_begin(motor_safe_stop_t *stop, uint32_t now, bool return_eligible)
+void motor_safe_stop_begin(motor_safe_stop_t *stop, uint32_t now_ms, bool return_eligible)
 {
     *stop = (motor_safe_stop_t){.outcome =
                                     return_eligible ? MOTOR_STOP_RETURNING : MOTOR_STOP_INELIGIBLE,
-                                .started_ms = now,
-                                .next_sample_ms = now,
+                                .started_ms = now_ms,
+                                .next_sample_ms = now_ms,
                                 .unknown_torque = YERTLE_ALL_MOTORS_MASK};
     for (unsigned i = 0U; i < YERTLE_MOTOR_COUNT; ++i)
     {
         stop->best_error[i] = UINT16_MAX;
-        stop->last_progress_ms[i] = now;
+        stop->last_progress_ms[i] = now_ms;
     }
 }
 
@@ -45,7 +45,7 @@ motor_feedback_status_t motor_feedback_status(const motor_feedback_set_t *feedba
     return servo_error ? MOTOR_FEEDBACK_SERVO_ERROR : MOTOR_FEEDBACK_VALID;
 }
 
-static motor_stop_outcome_t check_return_progress(motor_safe_stop_t *stop, uint32_t now,
+static motor_stop_outcome_t check_return_progress(motor_safe_stop_t *stop, uint32_t now_ms,
                                                   uint16_t driven_mask, uint16_t stall_mask,
                                                   const int16_t position[YERTLE_MOTOR_COUNT])
 {
@@ -62,18 +62,18 @@ static motor_stop_outcome_t check_return_progress(motor_safe_stop_t *stop, uint3
             || magnitude + RETURN_MIN_PROGRESS <= stop->best_error[i])
         {
             stop->best_error[i] = magnitude;
-            stop->last_progress_ms[i] = now;
+            stop->last_progress_ms[i] = now_ms;
         }
         else if (!(stall_mask & (1U << i)))
         {
-            stop->last_progress_ms[i] = now;
+            stop->last_progress_ms[i] = now_ms;
         }
         if (!(driven_mask & (1U << i)) && magnitude > MOTOR_STOP_TOLERANCE)
         {
             stop->failure_motor = (uint8_t)(i + 1U);
             return MOTOR_STOP_INELIGIBLE;
         }
-        if (now - stop->last_progress_ms[i] >= RETURN_STALL_MS)
+        if (now_ms - stop->last_progress_ms[i] >= RETURN_STALL_MS)
         {
             stop->failure_motor = (uint8_t)(i + 1U);
             return MOTOR_STOP_STALLED;
@@ -83,25 +83,25 @@ static motor_stop_outcome_t check_return_progress(motor_safe_stop_t *stop, uint3
     return stop->settled >= RETURN_SETTLED_SAMPLES ? MOTOR_STOP_CENTERED : MOTOR_STOP_RETURNING;
 }
 
-static motor_stop_outcome_t service_return(motor_safe_stop_t *stop, uint32_t now,
+static motor_stop_outcome_t service_return(motor_safe_stop_t *stop, uint32_t now_ms,
                                            uint16_t driven_mask, const motor_safe_stop_ops_t *ops,
                                            const void *mode)
 {
-    if (now - stop->started_ms >= RETURN_TIMEOUT_MS)
+    if (now_ms - stop->started_ms >= RETURN_TIMEOUT_MS)
     {
         return MOTOR_STOP_TIMEOUT;
     }
-    if ((int32_t)(now - stop->next_sample_ms) < 0)
+    if ((int32_t)(now_ms - stop->next_sample_ms) < 0)
     {
         return MOTOR_STOP_RETURNING;
     }
-    stop->next_sample_ms = now + RETURN_PERIOD_MS;
+    stop->next_sample_ms = now_ms + RETURN_PERIOD_MS;
 
     motor_feedback_set_t feedback;
     int16_t position[YERTLE_MOTOR_COUNT];
     motor_stop_outcome_t sample = MOTOR_STOP_FEEDBACK;
     if (sensor_get_motor_feedback_snapshot(&feedback) && feedback.sequence != stop->last_sequence
-        && now - feedback.uptime_ms <= RETURN_FEEDBACK_MAX_AGE_MS)
+        && now_ms - feedback.uptime_ms <= RETURN_FEEDBACK_MAX_AGE_MS)
     {
         const motor_feedback_status_t status = motor_feedback_status(&feedback);
         if (status == MOTOR_FEEDBACK_SERVO_ERROR)
@@ -119,7 +119,7 @@ static motor_stop_outcome_t service_return(motor_safe_stop_t *stop, uint32_t now
         }
     }
     const uint32_t dt_ms = sample == MOTOR_STOP_NONE && stop->last_sequence
-                               ? feedback.uptime_ms - stop->last_stamp
+                               ? feedback.uptime_ms - stop->last_feedback_ms
                                : RETURN_PERIOD_MS;
     if (sample == MOTOR_STOP_FEEDBACK || !dt_ms || (dt_ms & 0x80000000UL))
     {
@@ -148,11 +148,11 @@ static motor_stop_outcome_t service_return(motor_safe_stop_t *stop, uint32_t now
     stop->feedback_paused = false;
     stop->feedback_failures = 0U;
     stop->last_sequence = feedback.sequence;
-    stop->last_stamp = feedback.uptime_ms;
+    stop->last_feedback_ms = feedback.uptime_ms;
     const uint16_t stall_mask =
         ops->stall_armed_mask ? ops->stall_armed_mask(mode) : YERTLE_ALL_MOTORS_MASK;
     const motor_stop_outcome_t progress =
-        check_return_progress(stop, now, driven_mask, stall_mask, position);
+        check_return_progress(stop, now_ms, driven_mask, stall_mask, position);
     if (progress != MOTOR_STOP_RETURNING)
     {
         return progress;
@@ -170,7 +170,7 @@ static motor_stop_outcome_t service_return(motor_safe_stop_t *stop, uint32_t now
     return MOTOR_STOP_RETURNING;
 }
 
-void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now, uint16_t driven_mask,
+void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now_ms, uint16_t driven_mask,
                              const motor_safe_stop_ops_t *ops, const void *mode)
 {
     if (stop->outcome == MOTOR_STOP_NONE || stop->off_confirmed)
@@ -179,7 +179,7 @@ void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now, uint16_t dri
     }
     if (stop->outcome == MOTOR_STOP_RETURNING)
     {
-        stop->outcome = service_return(stop, now, driven_mask, ops, mode);
+        stop->outcome = service_return(stop, now_ms, driven_mask, ops, mode);
         if (stop->outcome == MOTOR_STOP_RETURNING)
         {
             return;
@@ -192,7 +192,7 @@ void motor_safe_stop_service(motor_safe_stop_t *stop, uint32_t now, uint16_t dri
         stop->off_started = true;
         if (stop->outcome != MOTOR_STOP_CENTERED && ops->failure_snapshot)
         {
-            ops->failure_snapshot(stop, now, mode);
+            ops->failure_snapshot(stop, now_ms, mode);
         }
         if (ops->before_off)
         {
