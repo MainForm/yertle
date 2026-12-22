@@ -13,7 +13,8 @@ void actuator_task(void *argument)
     (void)argument;
     TickType_t last_wake = xTaskGetTickCount();
 
-    for (;;) {
+    for (;;)
+    {
         task_timing_begin(TIMING_ACTUATOR, ACTUATOR_DISPATCH);
         motor_control_service();
         task_timing_end(TIMING_ACTUATOR, 0U);
