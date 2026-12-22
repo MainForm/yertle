@@ -8,7 +8,8 @@
 #define MOTOR_CONTROL_TX_FAILURE_LIMIT 3U
 
 /* Outcome values 1–10 are part of the PWM stop-detail event. */
-typedef enum {
+typedef enum
+{
     MOTOR_STOP_NONE = 0,
     MOTOR_STOP_RETURNING = 1,
     MOTOR_STOP_CENTERED = 2,
@@ -22,7 +23,8 @@ typedef enum {
     MOTOR_STOP_TX = 10
 } motor_stop_outcome_t;
 
-typedef struct {
+typedef struct
+{
     motor_stop_outcome_t outcome;
     uint32_t started_ms, next_sample_ms, last_sequence, last_stamp;
     uint32_t last_progress_ms[YERTLE_MOTOR_COUNT];
@@ -37,7 +39,8 @@ typedef struct {
     bool feedback_paused, off_started, off_confirmed;
 } motor_safe_stop_t;
 
-typedef enum {
+typedef enum
+{
     MOTOR_FEEDBACK_VALID,
     MOTOR_FEEDBACK_INCOMPLETE,
     MOTOR_FEEDBACK_SERVO_ERROR
@@ -45,12 +48,13 @@ typedef enum {
 
 motor_feedback_status_t motor_feedback_status(const motor_feedback_set_t *feedback);
 
-typedef struct {
+typedef struct
+{
     /* Return NONE on success, FEEDBACK for a retryable unusable sample. */
     motor_stop_outcome_t (*prepare_feedback)(const void *mode, const motor_feedback_set_t *feedback,
-                                           int16_t position[YERTLE_MOTOR_COUNT]);
-    motor_stop_outcome_t (*send_return)(const void *mode, const int16_t position[YERTLE_MOTOR_COUNT],
-                                      uint32_t dt_ms);
+                                             int16_t position[YERTLE_MOTOR_COUNT]);
+    motor_stop_outcome_t (*send_return)(const void *mode,
+                                        const int16_t position[YERTLE_MOTOR_COUNT], uint32_t dt_ms);
     bool (*pause_return)(const void *mode);
     void (*before_off)(const void *mode);
     void (*failure_snapshot)(const motor_safe_stop_t *stop, uint32_t now, const void *mode);
