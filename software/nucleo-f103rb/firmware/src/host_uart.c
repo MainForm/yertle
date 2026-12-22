@@ -102,7 +102,7 @@ static void notify_tx_owner(void)
 
 void DMA1_Channel7_IRQHandler(void)
 {
-    const uint32_t started = DWT->CYCCNT;
+    const uint32_t started_cycle = DWT->CYCCNT;
     /* Spurious pending IRQ after abort has no owner and cannot complete a frame. */
     if (tx_state == TX_DMA_ACTIVE)
     {
@@ -113,7 +113,7 @@ void DMA1_Channel7_IRQHandler(void)
             notify_tx_owner();
         }
     }
-    uart_isr_timing_finish(tx_stats, started);
+    uart_isr_timing_finish(tx_stats, started_cycle);
 }
 
 void host_uart_tx_irq(uint32_t status)
@@ -139,7 +139,7 @@ bool host_uart_write_bytes(const uint8_t *data, size_t length)
     {
         return false;
     }
-    const TickType_t started = xTaskGetTickCount();
+    const TickType_t started_tick = xTaskGetTickCount();
     const TickType_t limit = pdMS_TO_TICKS(HOST_TX_TIMEOUT_MS);
     (void)ulTaskNotifyTake(pdTRUE, 0U);
 
@@ -163,12 +163,12 @@ bool host_uart_write_bytes(const uint8_t *data, size_t length)
 
     while (tx_state != TX_DONE && tx_state != TX_DMA_ERROR)
     {
-        const TickType_t elapsed = xTaskGetTickCount() - started;
-        if (elapsed >= limit)
+        const TickType_t elapsed_ticks = xTaskGetTickCount() - started_tick;
+        if (elapsed_ticks >= limit)
         {
             break;
         }
-        (void)ulTaskNotifyTake(pdTRUE, limit - elapsed);
+        (void)ulTaskNotifyTake(pdTRUE, limit - elapsed_ticks);
     }
 
     taskENTER_CRITICAL();
