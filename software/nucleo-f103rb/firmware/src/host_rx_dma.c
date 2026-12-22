@@ -29,15 +29,18 @@ static void clear_dma_flags(uint32_t flags)
  * cannot execute halfway through its ISR. No IRQ masking in normal reads. */
 static bool produced_snapshot(uint32_t *total)
 {
-    for (unsigned attempt = 0U; attempt < 8U; ++attempt) {
+    for (unsigned attempt = 0U; attempt < 8U; ++attempt)
+    {
         const uint32_t base = completed_bytes;
         const uint32_t pending = DMA1->ISR & DMA_ISR_TCIF6;
         const uint32_t remaining = DMA1_Channel6->CNDTR;
         __DMB();
-        if (base != completed_bytes || pending != (DMA1->ISR & DMA_ISR_TCIF6) ||
-            remaining == 0U || remaining > HOST_RX_DMA_CAPACITY) continue;
-        *total = base + (pending ? HOST_RX_DMA_CAPACITY : 0U) +
-                 HOST_RX_DMA_CAPACITY - remaining;
+        if (base != completed_bytes || pending != (DMA1->ISR & DMA_ISR_TCIF6) || remaining == 0U
+            || remaining > HOST_RX_DMA_CAPACITY)
+        {
+            continue;
+        }
+        *total = base + (pending ? HOST_RX_DMA_CAPACITY : 0U) + HOST_RX_DMA_CAPACITY - remaining;
         return true;
     }
     return false; /* Transient reload: retry on the next host service pass. */
@@ -48,8 +51,8 @@ static void account_progress(uint32_t produced)
     uart_diagnostics_rx_tail_bytes(1U, produced - accounted);
     accounted = produced;
     const uint32_t buffered = produced - consumed;
-    uart_diagnostics_rx_buffered(1U, buffered > HOST_RX_DMA_CAPACITY ?
-                                  HOST_RX_DMA_CAPACITY : buffered);
+    uart_diagnostics_rx_buffered(1U,
+                                 buffered > HOST_RX_DMA_CAPACITY ? HOST_RX_DMA_CAPACITY : buffered);
 }
 
 static void pause_rx(void)
@@ -67,7 +70,8 @@ void USART2_IRQHandler(void)
 {
     const uint32_t started = DWT->CYCCNT;
     const uint32_t status = USART2->SR;
-    if (status & (USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE)) {
+    if (status & (USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE))
+    {
         pause_rx();
         const uint8_t byte = (uint8_t)USART2->DR; /* SR then DR clears errors. */
         ++stats->rx_interrupts;
@@ -82,9 +86,13 @@ void DMA1_Channel6_IRQHandler(void)
 {
     const uint32_t started = DWT->CYCCNT;
     const uint32_t flags = DMA1->ISR;
-    if (flags & DMA_ISR_TCIF6) completed_bytes += HOST_RX_DMA_CAPACITY;
+    if (flags & DMA_ISR_TCIF6)
+    {
+        completed_bytes += HOST_RX_DMA_CAPACITY;
+    }
     clear_dma_flags(flags & (DMA_ISR_HTIF6 | DMA_ISR_TCIF6 | DMA_ISR_TEIF6));
-    if (flags & DMA_ISR_TEIF6) {
+    if (flags & DMA_ISR_TEIF6)
+    {
         pause_rx();
         ++stats->rx_errors;
         host_transport_rx_dma_error();
@@ -113,8 +121,8 @@ static void restart_rx(void)
     DMA1_Channel6->CPAR = (uintptr_t)&USART2->DR;
     DMA1_Channel6->CMAR = (uintptr_t)rx_buffer;
     DMA1_Channel6->CNDTR = HOST_RX_DMA_CAPACITY;
-    DMA1_Channel6->CCR = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_PL_1 |
-                         DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_TEIE;
+    DMA1_Channel6->CCR =
+        DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_PL_1 | DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_TEIE;
     NVIC_ClearPendingIRQ(USART2_IRQn);
     NVIC_ClearPendingIRQ(DMA1_Channel6_IRQn);
     __DMB();
@@ -147,40 +155,67 @@ static void discard_overwritten(uint32_t produced, bool *discontinuity)
 
 bool host_rx_dma_try_read(uint8_t *byte, bool *discontinuity)
 {
-    if (byte == NULL || discontinuity == NULL) return false;
+    if (byte == NULL || discontinuity == NULL)
+    {
+        return false;
+    }
     *discontinuity = false;
     uint32_t produced;
-    if (failed) {
-        if (produced_snapshot(&produced)) account_progress(produced);
+    if (failed)
+    {
+        if (produced_snapshot(&produced))
+        {
+            account_progress(produced);
+        }
         restart_rx();
         resync = true;
         *discontinuity = true;
         return false;
     }
     /* Bound recovery work too; discarded bytes never reach the frame parser. */
-    for (unsigned skipped = 0U; skipped < 128U; ++skipped) {
-        if (!produced_snapshot(&produced)) return false;
+    for (unsigned skipped = 0U; skipped < 128U; ++skipped)
+    {
+        if (!produced_snapshot(&produced))
+        {
+            return false;
+        }
         account_progress(produced);
-        if (produced - consumed > HOST_RX_DMA_CAPACITY) {
+        if (produced - consumed > HOST_RX_DMA_CAPACITY)
+        {
             discard_overwritten(produced, discontinuity);
             return false;
         }
-        if (produced == consumed) return false;
+        if (produced == consumed)
+        {
+            return false;
+        }
         const uint32_t tail = consumed;
         const uint8_t candidate = rx_buffer[tail % HOST_RX_DMA_CAPACITY];
         __DMB();
         uint32_t after;
-        if (!produced_snapshot(&after)) return false;
-        if (failed) { *discontinuity = true; return false; }
+        if (!produced_snapshot(&after))
+        {
+            return false;
+        }
+        if (failed)
+        {
+            *discontinuity = true;
+            return false;
+        }
         /* DMA can overwrite while CPU is preempted between snapshot and copy. */
-        if (after - tail > HOST_RX_DMA_CAPACITY) {
+        if (after - tail > HOST_RX_DMA_CAPACITY)
+        {
             account_progress(after);
             discard_overwritten(after, discontinuity);
             return false;
         }
         consumed = tail + 1U;
-        if (resync) {
-            if (candidate == 0U) resync = false;
+        if (resync)
+        {
+            if (candidate == 0U)
+            {
+                resync = false;
+            }
             continue;
         }
         *byte = candidate;
