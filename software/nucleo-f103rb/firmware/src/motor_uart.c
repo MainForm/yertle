@@ -24,7 +24,7 @@ void motor_uart_failure_begin(motor_bus_id_t bus, uint8_t address, uint8_t lengt
     {
         return;
     }
-    memset(s, 0, sizeof *s);
+    (void)memset(s, 0, sizeof *s);
     s->active = true;
     s->begin_cycle = DWT->CYCCNT;
     s->request = address | ((uint32_t)length << 8U) | (0x82UL << 16U);
