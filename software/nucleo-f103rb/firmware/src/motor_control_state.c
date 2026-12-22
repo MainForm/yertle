@@ -18,7 +18,7 @@ typedef struct
 typedef struct
 {
     uint8_t backend, phase, reason, result, register_write_id;
-    uint16_t mask, verified, unknown, torque, feedback_age;
+    uint16_t mask, verified, unknown, torque, feedback_age_ms;
     uint16_t position_modes, pwm_modes;
     uint32_t generation, command_count, raw_accepted_ms, status_ms;
     motor_position_target_t position_target;
@@ -81,7 +81,7 @@ static uint16_t stop_saturate_ms(uint32_t value)
 {
     return value > 65535U ? 65535U : (uint16_t)value;
 }
-static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now, const void *mode)
+static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now_ms, const void *mode)
 {
     const control_context *s = mode;
     taskENTER_CRITICAL();
@@ -105,10 +105,10 @@ static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now, co
         b[4] = stop->failure_motor;
         b[5] = stop->diagnostic_valid ? 1U : 0U;
         ypwm_put32(b + 6, stop->started_ms);
-        ypwm_put16(b + 10, stop_saturate_ms(now - stop->started_ms));
+        ypwm_put16(b + 10, stop_saturate_ms(now_ms - stop->started_ms));
         ypwm_put16(b + 12, stop_snapshot_dropped);
         ypwm_put16(b + 14, stop->diagnostic_valid
-                               ? stop_saturate_ms(now - stop->diagnostic_sample_ms)
+                               ? stop_saturate_ms(now_ms - stop->diagnostic_sample_ms)
                                : UINT16_MAX);
         for (unsigned n = 0; n < 4; ++n)
         {
@@ -117,7 +117,7 @@ static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now, co
             ypwm_put16(v, stop->diagnostic_valid ? (uint16_t)stop->diagnostic_position[i]
                                                  : UINT16_MAX);
             ypwm_put16(v + 2, stop->best_error[i]);
-            ypwm_put16(v + 4, stop_saturate_ms(now - stop->last_progress_ms[i]));
+            ypwm_put16(v + 4, stop_saturate_ms(now_ms - stop->last_progress_ms[i]));
             ypwm_put16(v + 6, UINT16_MAX);
             ypwm_put16(v + 8, s->backend == YPWM_PID ? (uint16_t)s->sent[i] : 0x8000U);
             v[10] = stop->diagnostic_valid ? stop->diagnostic_voltage[i] : 0xffU;
@@ -128,21 +128,21 @@ static void capture_stop_failure(const motor_safe_stop_t *stop, uint32_t now, co
     stop_snapshot_count = 3;
     taskEXIT_CRITICAL();
 }
-static void publish_stop(uint8_t reason, uint16_t torque, uint16_t unknown, uint32_t now,
+static void publish_stop(uint8_t reason, uint16_t torque, uint16_t unknown, uint32_t now_ms,
                          bool force)
 {
-    if (!force && now - stop_detail_ms < 200U)
+    if (!force && now_ms - stop_detail_ms < 200U)
     {
         return;
     }
     taskENTER_CRITICAL();
-    stop_detail_ms = now;
+    stop_detail_ms = now_ms;
     stop_detail[0] = 9;
     stop_detail[1] = 1;
     stop_detail[2] = (uint8_t)returning.outcome;
     stop_detail[3] = reason;
-    ypwm_put32(stop_detail + 4, now);
-    ypwm_put32(stop_detail + 8, now - returning.started_ms);
+    ypwm_put32(stop_detail + 4, now_ms);
+    ypwm_put32(stop_detail + 8, now_ms - returning.started_ms);
     ypwm_put16(stop_detail + 12, returning.max_error);
     stop_detail[14] = returning.settled;
     stop_detail[15] = 0;
@@ -275,8 +275,8 @@ static void trace_float(uint8_t *b, float value)
     ypwm_put32(b, word);
 }
 /* Called under the existing successful-output commit critical section. */
-static void publish_pid_trace(const control_context *s, const motor_feedback_set_t *f, uint32_t now,
-                              uint32_t dt)
+static void publish_pid_trace(const control_context *s, const motor_feedback_set_t *f,
+                              uint32_t now_ms, uint32_t dt_ms)
 {
     if (trace_pending)
     {
@@ -289,11 +289,11 @@ static void publish_pid_trace(const control_context *s, const motor_feedback_set
         b[0] = YPWM_PID_DETAIL_EVENT;
         b[1] = YPWM_PID_DETAIL_SCHEMA;
         ypwm_put32(b + 2, f->sequence);
-        ypwm_put32(b + 6, now);
+        ypwm_put32(b + 6, now_ms);
         ypwm_put16(b + 10, (uint16_t)s->position_target.targets.sequence);
         b[12] = (uint8_t)(pair * 2U + 1U);
         b[13] = 2;
-        ypwm_put32(b + 14, dt);
+        ypwm_put32(b + 14, dt_ms);
         for (unsigned j = 0; j < 2; ++j)
         {
             const unsigned i = pair * 2U + j;
@@ -353,18 +353,18 @@ void pwm_control_pid_detail_result(bool sent)
 }
 bool pwm_control_pid_stats(uint8_t b[YPWM_PID_STATS_LENGTH])
 {
-    const uint32_t now = milliseconds();
+    const uint32_t now_ms = milliseconds();
     taskENTER_CRITICAL();
-    if (!trace_published || now - trace_stats_ms < 1000U)
+    if (!trace_published || now_ms - trace_stats_ms < 1000U)
     {
         taskEXIT_CRITICAL();
         return false;
     }
-    trace_stats_ms = now;
+    trace_stats_ms = now_ms;
     b[0] = YPWM_PID_STATS_EVENT;
     b[1] = 1;
     b[2] = b[3] = 0; /* stats layout remains version1 */
-    ypwm_put32(b + 4, now);
+    ypwm_put32(b + 4, now_ms);
     ypwm_put32(b + 8, trace_published);
     ypwm_put32(b + 12, trace_coalesced);
     ypwm_put32(b + 16, trace_completed);
@@ -787,16 +787,17 @@ bool pwm_control_take_raw_result(uint16_t *sequence, uint8_t *result)
 }
 bool pwm_control_status(uint8_t b[YPWM_STATUS_LENGTH], bool force)
 {
-    const uint32_t now = milliseconds();
+    const uint32_t now_ms = milliseconds();
     taskENTER_CRITICAL();
-    if (p.register_write_id || (!force && (!p.dirty || now - p.status_ms < YPWM_STATUS_PERIOD_MS)))
+    if (p.register_write_id
+        || (!force && (!p.dirty || now_ms - p.status_ms < YPWM_STATUS_PERIOD_MS)))
     {
         taskEXIT_CRITICAL();
         return false;
     }
     const control_context s = p;
     p.dirty = false;
-    p.status_ms = now;
+    p.status_ms = now_ms;
     taskEXIT_CRITICAL();
     memset(b, 0, YPWM_STATUS_LENGTH);
     b[0] = YPWM_EVENT_CODE;
@@ -819,7 +820,7 @@ bool pwm_control_status(uint8_t b[YPWM_STATUS_LENGTH], bool force)
     ypwm_put16(b + 24, YPWM_DUTY_LIMIT);
     ypwm_put16(b + 26, MOTOR_CONTROL_TARGET_TIMEOUT_MS);
     ypwm_put16(b + 28, YPWM_FOLLOWING_ERROR_LIMIT);
-    ypwm_put16(b + 30, s.feedback_age);
+    ypwm_put16(b + 30, s.feedback_age_ms);
     for (unsigned i = 0; i < 12; ++i)
     {
         if (s.mask & (1U << i))
@@ -828,7 +829,7 @@ bool pwm_control_status(uint8_t b[YPWM_STATUS_LENGTH], bool force)
             break;
         }
     }
-    ypwm_put32(b + 34, now);
+    ypwm_put32(b + 34, now_ms);
     return true;
 }
 static motor_stop_outcome_t feedback_limits(const motor_feedback_set_t *feedback)
@@ -1009,28 +1010,28 @@ static const motor_safe_stop_ops_t pwm_stop_ops = {.prepare_feedback = prepare_s
                                                    .failure_snapshot = capture_stop_failure,
                                                    .stall_armed_mask = pwm_return_stall_armed_mask};
 
-static void service_stop(const control_context *s, uint32_t now)
+static void service_stop(const control_context *s, uint32_t now_ms)
 {
     const bool pwm = s->backend == YPWM_PID;
     const bool verified = s->position_modes == YPWM_ALL_MASK || s->pwm_modes == YPWM_ALL_MASK;
     if (returning.outcome == MOTOR_STOP_NONE)
     {
         const bool eligible = verified && s->torque && (!pwm || calibration_ready(s->mask));
-        motor_safe_stop_begin(&returning, now, eligible);
+        motor_safe_stop_begin(&returning, now_ms, eligible);
         return_velocity_ready = false;
         for (unsigned i = 0U; i < YERTLE_MOTOR_COUNT; ++i)
         {
             return_pwm[i] = MOTOR_STOP_RETURN_BASE_PWM;
         }
-        publish_stop(s->reason, s->torque, s->unknown, now, true);
+        publish_stop(s->reason, s->torque, s->unknown, now_ms, true);
         memset(axes, 0, sizeof axes);
     }
 
     const motor_safe_stop_ops_t *ops = pwm ? &pwm_stop_ops : &position_stop_ops;
-    motor_safe_stop_service(&returning, now, s->mask, ops, s);
+    motor_safe_stop_service(&returning, now_ms, s->mask, ops, s);
     if (returning.outcome == MOTOR_STOP_RETURNING)
     {
-        publish_stop(s->reason, s->torque, s->unknown, now, false);
+        publish_stop(s->reason, s->torque, s->unknown, now_ms, false);
         return;
     }
 
@@ -1057,7 +1058,7 @@ static void service_stop(const control_context *s, uint32_t now)
     taskEXIT_CRITICAL();
 
     /* Preserve the completed stop reason in its diagnostic even after READY. */
-    publish_stop(s->reason, off ? 0U : s->torque, returning.unknown_torque, now, true);
+    publish_stop(s->reason, off ? 0U : s->torque, returning.unknown_torque, now_ms, true);
     if (complete)
     {
         last_sample = last_feedback_ms = 0U;
@@ -1147,7 +1148,7 @@ static bool mark_active(const control_context *s, const int16_t *duty)
 }
 
 static void service_pid(const control_context *s, const motor_feedback_set_t *feedback,
-                        uint32_t now)
+                        uint32_t now_ms)
 {
     /* Sample each measurement once, including when a UART write fails. */
     if (!s->pid_restart && feedback->sequence == last_sample)
@@ -1210,8 +1211,8 @@ static void service_pid(const control_context *s, const motor_feedback_set_t *fe
     taskENTER_CRITICAL();
     if (mark_active(s, duty))
     {
-        const uint32_t age = now - feedback->uptime_ms;
-        p.feedback_age = (uint16_t)(age > UINT16_MAX ? UINT16_MAX : age);
+        const uint32_t age_ms = now_ms - feedback->uptime_ms;
+        p.feedback_age_ms = (uint16_t)(age_ms > UINT16_MAX ? UINT16_MAX : age_ms);
         publish_pid_trace(s, feedback, milliseconds(), dt_ms);
     }
     taskEXIT_CRITICAL();
@@ -1284,14 +1285,14 @@ static void service_raw(const control_context *s)
     }
 }
 
-static void service_drive(const control_context *s, uint32_t now)
+static void service_drive(const control_context *s, uint32_t now_ms)
 {
     if (!s->ever_command || !host_protocol_is_armed())
     {
         return;
     }
     const uint32_t accepted_ms = s->direct ? s->raw_accepted_ms : s->position_target.accepted_ms;
-    if (now - accepted_ms >= MOTOR_CONTROL_TARGET_TIMEOUT_MS)
+    if (now_ms - accepted_ms >= MOTOR_CONTROL_TARGET_TIMEOUT_MS)
     {
         begin_stop(YPWM_REASON_TTL);
         host_protocol_request_target_timeout();
@@ -1333,7 +1334,7 @@ static void service_drive(const control_context *s, uint32_t now)
     }
     else
     {
-        service_pid(s, &feedback, now);
+        service_pid(s, &feedback, now_ms);
     }
 }
 
@@ -1409,7 +1410,7 @@ static void service_register_write_stop(void)
 void motor_control_service(void)
 {
     control_context s = snapshot();
-    const uint32_t now = milliseconds();
+    const uint32_t now_ms = milliseconds();
     if (s.phase != MOTOR_CONTROL_STOPPING)
     {
         returning.outcome = MOTOR_STOP_NONE;
@@ -1451,7 +1452,7 @@ void motor_control_service(void)
         }
         else
         {
-            service_drive(&s, now);
+            service_drive(&s, now_ms);
             return;
         }
         s = snapshot();
@@ -1459,7 +1460,7 @@ void motor_control_service(void)
     if (s.phase == MOTOR_CONTROL_STOPPING)
     {
         task_timing_phase(TIMING_ACTUATOR, ACTUATOR_STOP);
-        service_stop(&s, now);
+        service_stop(&s, now_ms);
     }
     else if (s.phase == MOTOR_CONTROL_FAILED && s.unknown)
     {
