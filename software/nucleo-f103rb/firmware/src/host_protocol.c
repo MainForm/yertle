@@ -907,12 +907,12 @@ static void service_safety_state(protocol_context_t *context)
     if (safe_stop_completed)
     {
         safe_stop_completed = false;
+        /* A heartbeat received during STOPPING keeps the link alive only. */
+        context->lease_established = false;
         pending_safety_action = HOST_SAFETY_ACTION_NONE;
         if (context->state == HOST_FSM_FAULT)
         {
             requested_fault_reason = HOST_FAULT_NONE;
-            /* Require a heartbeat received after FAULT recovery. */
-            context->lease_established = false;
             requested_target_timeout = false;
             transition_state(context, HOST_FSM_DISARMED, STATE_CAUSE_SAFE_STOP_COMPLETE, true);
         }

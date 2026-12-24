@@ -143,8 +143,45 @@ static void test_arm_before_status_report(void)
     assert(armed_event_before_heartbeat);
 }
 
+static void test_rearm_requires_heartbeat_after_stop(bool fault)
+{
+    protocol_context_t context = reset_context(true, true);
+    published_state = HOST_FSM_ARMED;
+
+    if (fault)
+    {
+        host_protocol_latch_fault(HOST_FAULT_SERVO);
+    }
+    else
+    {
+        host_protocol_request_target_timeout();
+    }
+    service_safety_state(&context);
+    assert(context.state == (fault ? HOST_FSM_FAULT : HOST_FSM_DISARMED));
+
+    tick = 100U;
+    receive_request(&context, MESSAGE_HEARTBEAT, true);
+    try_enter_control_ready(&context);
+    assert(context.state != HOST_FSM_ARMED && host_protocol_is_stop_requested());
+
+    tick = 200U;
+    host_protocol_complete_safe_stop();
+    service_safety_state(&context);
+    try_enter_control_ready(&context);
+    assert(context.state == HOST_FSM_DISARMED && !context.lease_established);
+    assert(!host_protocol_is_stop_requested() && requested_fault_reason == HOST_FAULT_NONE);
+    assert(context.host_connected && context.last_host_heartbeat_tick == 100U);
+
+    receive_request(&context, MESSAGE_HEARTBEAT, true);
+    try_enter_control_ready(&context);
+    assert(context.state == HOST_FSM_ARMED);
+}
+
 int main(void)
 {
+    test_rearm_requires_heartbeat_after_stop(false);
+    test_rearm_requires_heartbeat_after_stop(true);
+
     /* Telemetry is sent every second, even while disconnected. */
     protocol_context_t context = reset_context(false, false);
     tick = 999U;
@@ -245,11 +282,6 @@ int main(void)
     context = reset_context(true, false);
     receive_request(&context, MESSAGE_HEARTBEAT, true);
     tick = 999U;
-    assert(can_arm(&context));
-    request_safe_stop();
-    assert(!can_arm(&context));
-    host_protocol_complete_safe_stop();
-    service_safety_state(&context);
     assert(can_arm(&context));
     tick = 1000U;
     assert(context.host_connected && context.lease_established);

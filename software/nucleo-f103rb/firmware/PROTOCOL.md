@@ -444,11 +444,12 @@ FSM values are `BOOT=0`, `DISARMED=1`, `ARMED=2`, and `FAULT=5`. Values 3 and
 `DISARMED` means that external target control is not accepted. The F103 alone
 owns FSM transitions. `HELLO` establishes the link; a valid `HEARTBEAT` grants
 a lease, after which the F103 enters `ARMED` only when safe-stop has completed
-and no fault is latched. A target timeout revokes the lease until a fresh
-heartbeat. FAULT is released into DISARMED when torque-off is confirmed on all
-motors. This clears the fault reason and revokes the host lease,
-requiring a heartbeat received after completion before re-arming. There is no
-remote fault reset command. The PC cannot command immediate disarm/stop. Ceasing targets
+and no fault is latched. Every completed safe stop revokes the control lease.
+A heartbeat received during the stop can keep the link alive. Re-arming
+requires a heartbeat received after completion. FAULT is released into
+DISARMED when torque-off is confirmed on all motors, clearing the fault reason.
+There is no remote fault reset command. The PC cannot command immediate
+disarm/stop. Ceasing targets
 triggers the 500 ms target watchdog; no accepted PC heartbeat RX for 1000 ms
 triggers the link watchdog, regardless of outgoing F103 heartbeat TX.
 Expiry and pending safety requests are handled before each valid request, not
