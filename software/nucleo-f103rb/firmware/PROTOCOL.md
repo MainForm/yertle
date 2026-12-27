@@ -574,3 +574,15 @@ The actuator publishes to a four-record FIFO without waiting. The host task
 sends one compact record before optional six-part PID detail. Queue overflow,
 disconnect discards and host UART send failures count toward the firmware
 drop counter. Use the cycle counter to detect gaps in received records.
+
+### Optical-flow SPI failure in feedback
+
+HELLO capability `0x00040000` advertises SPI failure detail in optical feedback.
+Set bit 3 (`0x08`) of GET_SENSOR_FEEDBACK's option byte to request it.
+The `0x92` payload keeps its 44-byte base. With the option enabled and a
+failure recorded, it appends the latest SPI snapshot as 14 metadata words
+and 14 hardware words (little-endian uint32), for a total of 156 bytes.
+Both sections start with the same failure sequence. The base measurement
+validity remains independent of the retained failure. Request-size limits
+and other reply types stay at 64 bytes. GET_UART_STATS still supports the
+explicit first/latest SPI snapshot query via `0x93`.

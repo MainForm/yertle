@@ -161,16 +161,6 @@ else()
 endif()
 add_test(NAME firmware_spi_failure_diagnostics COMMAND firmware_spi_diagnostic_test)
 
-add_executable(firmware_optical_auto_host_test optical_auto_host_test.c ../safe_stop/pwm_legacy_stubs.c)
-target_include_directories(firmware_optical_auto_host_test PRIVATE . ../../firmware/include)
-target_compile_definitions(firmware_optical_auto_host_test PRIVATE HOST_PROTOCOL_TEST=1 OPTICAL_HOST_TEST=1)
-if(MSVC)
- target_compile_options(firmware_optical_auto_host_test PRIVATE /W4 /WX /UNDEBUG /utf-8)
-else()
- target_compile_options(firmware_optical_auto_host_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-endif()
-add_test(NAME firmware_optical_automatic_host COMMAND firmware_optical_auto_host_test)
-
 add_executable(imu_i2c_test ../imu/imu_i2c_test.c
     ../../firmware/src/imu_device.c ../../firmware/src/imu_i2c.c)
 target_include_directories(imu_i2c_test PRIVATE ../imu ../../firmware/include)

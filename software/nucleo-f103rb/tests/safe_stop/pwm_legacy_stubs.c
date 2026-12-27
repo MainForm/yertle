@@ -36,8 +36,5 @@ void pmw3901_spi_send_diagnostics(void*c,pmw_spi_diag_sender_t s,uint16_t q){(vo
 void pmw3901_spi_call_begin(uint32_t t){(void)t;}
 bool pmw3901_spi_call_end(void){return true;}
 
-#ifndef OPTICAL_HOST_TEST
-bool pmw3901_spi_auto_payload(uint8_t p[64]){(void)p;return false;}
-void pmw3901_spi_auto_result(bool sent){(void)sent;}
-
-#endif /* OPTICAL_HOST_TEST */
+bool pmw3901_spi_failure_get(bool first, pmw_spi_failure_t *out)
+{ (void)first; (void)out; return false; }

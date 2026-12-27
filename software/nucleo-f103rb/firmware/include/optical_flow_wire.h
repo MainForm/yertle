@@ -1,9 +1,14 @@
 #ifndef YERTLE_OPTICAL_FLOW_WIRE_H
 #define YERTLE_OPTICAL_FLOW_WIRE_H
 #include "pmw3901_device.h"
+#include "pmw3901_spi_diagnostic.h"
 #include <stddef.h>
 #define OPTICAL_FLOW_MESSAGE_TYPE 0x92U
 #define OPTICAL_FLOW_PAYLOAD_SIZE 44U
+#define OPTICAL_FLOW_FAILURE_WORDS 14U
+#define OPTICAL_FLOW_EXTENDED_SIZE (OPTICAL_FLOW_PAYLOAD_SIZE + 8U * OPTICAL_FLOW_FAILURE_WORDS)
+#define OPTICAL_FLOW_REQUEST_SPI_FAILURE 0x08U
+#define OPTICAL_FLOW_FAILURE_CAPABILITY 0x00040000UL
 static inline void optical_put32(uint8_t *p, uint32_t v)
 {
     for (unsigned i = 0; i < 4; i++)
@@ -33,5 +38,20 @@ static inline void optical_encode(uint8_t p[OPTICAL_FLOW_PAYLOAD_SIZE], uint16_t
     p[41] = (uint8_t)(f->epoch >> 8);
     p[42] = f->state;
     p[43] = f->last_error;
+}
+static inline size_t optical_append_failure(uint8_t payload[OPTICAL_FLOW_EXTENDED_SIZE],
+                                            const pmw_spi_failure_t *failure)
+{
+    if (!failure || !failure->meta[0])
+    {
+        return OPTICAL_FLOW_PAYLOAD_SIZE;
+    }
+    for (size_t i = 0; i < OPTICAL_FLOW_FAILURE_WORDS; ++i)
+    {
+        optical_put32(payload + OPTICAL_FLOW_PAYLOAD_SIZE + 4U * i, failure->meta[i]);
+        optical_put32(payload + OPTICAL_FLOW_PAYLOAD_SIZE + 4U * (OPTICAL_FLOW_FAILURE_WORDS + i),
+                      failure->hardware[i]);
+    }
+    return OPTICAL_FLOW_EXTENDED_SIZE;
 }
 #endif

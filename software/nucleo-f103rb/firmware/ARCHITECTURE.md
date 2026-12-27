@@ -53,7 +53,7 @@ After link expiry, a new HELLO is required before a HEARTBEAT can be accepted.
 The independent 500 ms fresh-target watchdog and SAFE_STOP are unchanged.
 The host task checks the PC heartbeat age again at the ARM decision and
 publishes the transition before PWM result and status reporting. The status
-report sends the due F103 heartbeat before attempting automatic SPI/PID
+report sends the due F103 heartbeat before attempting PID
 diagnostics.
 
 ## ACK/NACK transmission recovery

@@ -157,8 +157,6 @@ check_path(host_spi_failure_reply host_protocol_task process_host_rx handle_fram
  pmw3901_spi_send_diagnostics send_diagnostic_frame send_frame send_frame_sequence host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
 
 set(stack_bytes ${host_stack_bytes})
-check_path(host_automatic_spi host_protocol_task report_host_state service_optical_failure send_frame send_frame_sequence host_uart_write_bytes take_dma_result disable_tx_dma clear_tx_dma_flags)
-set(stack_bytes ${sensor_stack_bytes})
 check_path(optical_budget_end sensor_task pmw3901_device_init check_id read_spi
     pmw3901_spi_call_end capture_failure)
 

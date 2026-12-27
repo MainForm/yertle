@@ -26,7 +26,4 @@ void pmw3901_spi_id_error(uint8_t expected);
 bool pmw3901_spi_failure_get(bool first, pmw_spi_failure_t *out);
 void pmw3901_spi_send_diagnostics(void *context, pmw_spi_diag_sender_t send,
                                   uint16_t request_sequence);
-/* Host task sends at most one queued half per pass. False TX retains it. */
-bool pmw3901_spi_auto_payload(uint8_t payload[64]);
-void pmw3901_spi_auto_result(bool sent);
 #endif

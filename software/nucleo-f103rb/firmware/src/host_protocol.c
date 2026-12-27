@@ -26,6 +26,7 @@
 #define YERTLE_PROTOCOL_MAX_RAW                                                                    \
     (YERTLE_PROTOCOL_HEADER_SIZE + YERTLE_PROTOCOL_MAX_PAYLOAD + YERTLE_PROTOCOL_CRC_SIZE)
 #define YERTLE_PROTOCOL_MAX_ENCODED (YERTLE_PROTOCOL_MAX_RAW + 2U)
+#define YERTLE_PROTOCOL_MAX_TX_RAW (YERTLE_PROTOCOL_HEADER_SIZE + OPTICAL_FLOW_EXTENDED_SIZE + YERTLE_PROTOCOL_CRC_SIZE)
 #define YERTLE_HEARTBEAT_PERIOD_MS 1000U
 #define YERTLE_HOST_TIMEOUT_MS 1000U
 #define YERTLE_RX_BYTES_PER_CYCLE 128U
@@ -263,12 +264,13 @@ static size_t cobs_encode(const uint8_t *input, size_t input_length, uint8_t *ou
 static bool send_frame_sequence(uint16_t sequence, uint8_t type, const uint8_t *payload,
                                 uint16_t payload_length)
 {
-    uint8_t raw[YERTLE_PROTOCOL_MAX_RAW];
-    uint8_t wire[YERTLE_PROTOCOL_MAX_ENCODED + 2U];
+    uint8_t raw[YERTLE_PROTOCOL_MAX_TX_RAW];
+    uint8_t wire[YERTLE_PROTOCOL_MAX_TX_RAW + 4U];
     const size_t raw_length =
         YERTLE_PROTOCOL_HEADER_SIZE + payload_length + YERTLE_PROTOCOL_CRC_SIZE;
 
-    if (payload_length > YERTLE_PROTOCOL_MAX_PAYLOAD)
+    if (payload_length > YERTLE_PROTOCOL_MAX_PAYLOAD
+        && (type != OPTICAL_FLOW_MESSAGE_TYPE || payload_length != OPTICAL_FLOW_EXTENDED_SIZE))
     {
         return false;
     }
@@ -396,7 +398,7 @@ static void send_hello_ack(protocol_context_t *context)
         YERTLE_PROTOCOL_VERSION,
         0x01U | YPWM_CAPABILITY | YPWM_IDLE_MONITOR_CAPABILITY | YPWM_DIRECT_CAPABILITY,
         14U | ((YPWM_REGISTER_MODE_CAPABILITY | YPWM_REGISTER_WRITE_CAPABILITY) >> 8U),
-        1U | (TASK_TIMING_CAPABILITY >> 16U),
+        1U | ((TASK_TIMING_CAPABILITY | OPTICAL_FLOW_FAILURE_CAPABILITY) >> 16U),
         0U /* IMU failures and optional task timings */
     };
     (void)send_frame(context, MESSAGE_HELLO_ACK, payload, sizeof(payload));
@@ -1001,10 +1003,12 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
     }
 
     const uint8_t sensor_options = extended_sensor_feedback ? raw[YERTLE_PROTOCOL_HEADER_SIZE] : 0U;
-    if (extended_sensor_feedback && sensor_options != SENSOR_FEEDBACK_REQUEST_IMU_READY
-        && sensor_options
+    const unsigned base_options = sensor_options & ~OPTICAL_FLOW_REQUEST_SPI_FAILURE;
+    if (extended_sensor_feedback && sensor_options != OPTICAL_FLOW_REQUEST_SPI_FAILURE
+        && base_options != SENSOR_FEEDBACK_REQUEST_IMU_READY
+        && base_options
                != (SENSOR_FEEDBACK_REQUEST_IMU_READY | SENSOR_FEEDBACK_REQUEST_IMU_FAILURE)
-        && sensor_options
+        && base_options
                != (SENSOR_FEEDBACK_REQUEST_IMU_READY | SENSOR_FEEDBACK_REQUEST_IMU_FAILURE
                    | TASK_TIMING_REQUEST))
     {
@@ -1168,10 +1172,17 @@ static void handle_frame(protocol_context_t *context, const uint8_t *raw, size_t
         {
             /* Optional flow precedes the unchanged required frames. Old hosts
              * ignore this type; new hosts never wait for it separately. */
-            uint8_t optical_payload[OPTICAL_FLOW_PAYLOAD_SIZE];
+            uint8_t optical_payload[OPTICAL_FLOW_EXTENDED_SIZE];
             optical_encode(optical_payload, sequence, feedback.sequence, feedback.uptime_ms, &flow);
+            size_t optical_length = OPTICAL_FLOW_PAYLOAD_SIZE;
+            pmw_spi_failure_t failure;
+            if ((sensor_options & OPTICAL_FLOW_REQUEST_SPI_FAILURE)
+                && pmw3901_spi_failure_get(false, &failure))
+            {
+                optical_length = optical_append_failure(optical_payload, &failure);
+            }
             (void)send_frame(context, OPTICAL_FLOW_MESSAGE_TYPE, optical_payload,
-                             sizeof optical_payload);
+                             (uint16_t)optical_length);
             send_motor_feedback(context, &feedback);
             send_imu_feedback(context, &imu, feedback.uptime_ms, sensor_options);
         }
@@ -1369,35 +1380,10 @@ static void service_pid_detail(protocol_context_t *context)
     }
 }
 
-static bool service_optical_failure(protocol_context_t *context)
-{
-    static TickType_t next;
-    static bool paced;
-    const TickType_t now_tick = xTaskGetTickCount();
-    if (!context->host_connected || context->result_count || context->register_job_active
-        || (paced && (int32_t)(now_tick - next) < 0))
-    {
-        return false;
-    }
-    uint8_t payload[64];
-    if (!pmw3901_spi_auto_payload(payload))
-    {
-        return false;
-    }
-    const bool sent = send_frame(context, PMW_SPI_DIAGNOSTIC_TYPE, payload, sizeof payload);
-    pmw3901_spi_auto_result(sent);
-    next = xTaskGetTickCount() + pdMS_TO_TICKS(sent ? 20U : 100U);
-    paced = true;
-    return true;
-}
-
 static void report_host_state(protocol_context_t *context)
 {
     service_link_heartbeat(context);
-    if (!service_optical_failure(context))
-    {
-        service_pid_detail(context);
-    }
+    service_pid_detail(context);
 }
 
 static void service_task_timing(protocol_context_t *context)

@@ -23,11 +23,6 @@ static pmw_spi_failure_t first_failure, latest_failure;
 static volatile uint32_t failure_version, failure_count;
 static bool call_active, call_failed;
 static uint32_t call_begin, call_budget;
-#define AUTO_CAPACITY 4U
-static pmw_spi_failure_t automatic[AUTO_CAPACITY];
-static volatile uint32_t auto_write, auto_read, auto_dropped;
-static unsigned auto_half;
-
 #ifdef PMW_SPI_TEST
 extern uint32_t pmw_spi_test_cycles(void);
 #endif
@@ -128,19 +123,6 @@ static void capture_failure(unsigned stage, uint32_t timeout_us)
     if (call_active)
     {
         call_failed = true;
-    }
-    /* One producer (startup, then sensor task) and one host consumer. A slot is immutable
-     * until the host acknowledges both halves. Keep UART out of this path. */
-    const uint32_t write = auto_write;
-    if ((uint32_t)(write - auto_read) < AUTO_CAPACITY)
-    {
-        automatic[write % AUTO_CAPACITY] = f;
-        __DMB();
-        auto_write = write + 1U;
-    }
-    else if (auto_dropped != UINT32_MAX)
-    {
-        ++auto_dropped;
     }
 }
 bool pmw3901_spi_failure_get(bool first, pmw_spi_failure_t *out)
@@ -365,45 +347,5 @@ void pmw3901_spi_send_diagnostics(void *context, pmw_spi_diag_sender_t send, uin
             }
             send(context, PMW_SPI_DIAGNOSTIC_TYPE, payload, sizeof payload);
         }
-    }
-}
-
-bool pmw3901_spi_auto_payload(uint8_t payload[64])
-{
-    if (auto_read == auto_write)
-    {
-        return false;
-    }
-    __DMB();
-    const pmw_spi_failure_t *f = &automatic[auto_read % AUTO_CAPACITY];
-    (void)memset(payload, 0, 64U);
-    payload[0] = 2U;
-    payload[1] = (uint8_t)(4U + auto_half);
-    const uint32_t lost = auto_dropped > 65535U ? 65535U : auto_dropped;
-    payload[2] = (uint8_t)lost;
-    payload[3] = (uint8_t)(lost >> 8U);
-    spi_pack32(payload + 4, (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
-    const uint32_t *words = auto_half ? f->hardware : f->meta;
-    for (unsigned i = 0; i < 14U; ++i)
-    {
-        spi_pack32(payload + 8U + i * 4U, words[i]);
-    }
-    return true;
-}
-void pmw3901_spi_auto_result(bool sent)
-{
-    if (!sent || auto_read == auto_write)
-    {
-        return;
-    }
-    if (auto_half == 0U)
-    {
-        auto_half = 1U;
-    }
-    else
-    {
-        auto_half = 0U;
-        __DMB();
-        ++auto_read;
     }
 }
